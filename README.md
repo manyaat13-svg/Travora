@@ -135,7 +135,7 @@ flowchart TD
 ```
 ## 🗺️ Development Roadmap
 
-- [ ] Project planning and UI/UX design.
+- [✅] Project planning and UI/UX design.
 - [ ] Frontend development.
 - [ ] Backend and database integration.
 - [ ] Travel details input system.
