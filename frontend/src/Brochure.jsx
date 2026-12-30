@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import DiscoveryMap from './DiscoveryMap.jsx';
+import { isSamePlace } from './OpenMapServices.js';
 
 const imageSources = {
   jaipur: 'photo-1599661046827-dacff0c0f09a',
@@ -441,7 +443,7 @@ const straightLineKm = (a, b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 };
 
-export default function TravelBrochure({ isIndia, money }) {
+function SavedSampleBrochure({ isIndia, money }) {
   const regionKey = isIndia ? 'india' : 'international';
   const suggested = isIndia ? indiaPlaces : worldPlaces;
   const defaultDraft = {
@@ -1312,4 +1314,319 @@ export default function TravelBrochure({ isIndia, money }) {
       </div>
     </section>
   );
+}
+
+const formatBrochureTime = (minutes) =>
+  `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+function TripBrochure({
+  isIndia,
+  money,
+  planner,
+  itinerary,
+  budget,
+  availablePlaces,
+  events,
+  destinationLocation,
+  onTogglePlace,
+  onMovePlace,
+  onAddPlace,
+  onUpdatePlanner,
+}) {
+  const [title, setTitle] = useState(() => localStorage.getItem('travora-trip-brochure-title') || '');
+  const [note, setNote] = useState(() => localStorage.getItem('travora-trip-brochure-note') || '');
+  const [saved, setSaved] = useState(() => {
+    try {
+      const items = JSON.parse(localStorage.getItem('travora-trip-brochures') || '[]');
+      return Array.isArray(items) ? items : [];
+    } catch {
+      return [];
+    }
+  });
+  const [notice, setNotice] = useState('');
+  const [shareError, setShareError] = useState('');
+  const places = planner.selectedPlaces || [];
+  const displayTitle = title.trim() || `${planner.destination || 'Your next trip'}, thoughtfully planned`;
+  const setTitleAndStore = (value) => {
+    setTitle(value);
+    try {
+      localStorage.setItem('travora-trip-brochure-title', value);
+    } catch {
+      setNotice('The title could not be saved to this browser.');
+    }
+  };
+  const setNoteAndStore = (value) => {
+    setNote(value);
+    try {
+      localStorage.setItem('travora-trip-brochure-note', value);
+    } catch {
+      setNotice('Your note could not be saved to this browser.');
+    }
+  };
+  const saveBrochure = () => {
+    const snapshot = {
+      id: `trip-brochure-${Date.now()}`,
+      title: displayTitle,
+      note,
+      planner: JSON.parse(JSON.stringify(planner)),
+      savedAt: new Date().toISOString(),
+    };
+    const next = [snapshot, ...saved.filter((item) => item.title !== snapshot.title)].slice(0, 20);
+    try {
+      localStorage.setItem('travora-trip-brochures', JSON.stringify(next));
+      setSaved(next);
+      setNotice('This brochure version is saved on this device.');
+    } catch {
+      setNotice('The brochure could not be saved. Check available browser storage.');
+    }
+  };
+  const openSaved = (id) => {
+    const item = saved.find((savedItem) => savedItem.id === id);
+    if (!item) return;
+    onUpdatePlanner(item.planner);
+    setTitleAndStore(item.title);
+    setNoteAndStore(item.note || '');
+    setNotice('Saved trip and brochure restored on this device.');
+  };
+  const shareBrochure = async () => {
+    setShareError('');
+    const text = [
+      displayTitle,
+      `${planner.start || 'Starting point unavailable'} → ${planner.destination || 'Destination unavailable'}`,
+      `${planner.date || 'Dates not set'}${planner.returnDate ? ` – ${planner.returnDate}` : ''}`,
+      places.length ? `Places: ${places.map((place) => place.name).join(', ')}` : 'No places selected yet.',
+      ...itinerary.days.map((day) => `Day ${day.index}${day.date ? ` · ${day.date}` : ''}: ${day.items.map((place) => `${formatBrochureTime(place.startMinutes)} ${place.name} (${place.durationMinutes} min${place.estimatedDuration ? ', planning estimate' : ''})`).join('; ') || 'No visits scheduled'}`),
+      `Entered budget estimates: ${budget.expenses.map(({ category, amount }) => `${category} ${money(amount)}`).join(' · ')}`,
+      `Estimated total ${money(budget.total)} of ${money(budget.budget)} trip budget.`,
+      ...(events.length ? [`Events to verify: ${events.map((item) => `${item.date} ${item.name} at ${item.location}`).join('; ')}`] : []),
+    ].join('\n');
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: displayTitle, text, url: `${window.location.origin}/#brochure` });
+        setNotice('Trip summary shared.');
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      setNotice('Trip summary copied to the clipboard.');
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        setShareError('Sharing is unavailable here. Save the brochure or use Print / Save as PDF.');
+      }
+    }
+  };
+  const currencyLabel = isIndia ? 'INR' : 'USD';
+
+  return (
+    <section className="section wrap page-section brochure-page integrated-brochure">
+      <div className="brochure-heading">
+        <div>
+          <span className="eyebrow">YOUR TRIP, MADE INTO A STORY</span>
+          <h1 className="page-title">A travel story <i>of your own.</i></h1>
+          <p className="page-lead">This brochure is built from your saved trip, places, itinerary and estimates.</p>
+        </div>
+        <div className="brochure-actions">
+          <button type="button" className="button white" onClick={saveBrochure}>Save brochure</button>
+          <button type="button" className="button white" onClick={shareBrochure}>Share brochure summary ↗</button>
+          <button type="button" className="button teal" onClick={() => window.print()}>Print / Save PDF</button>
+        </div>
+      </div>
+      <div className="brochure-saved-row">
+        <label>
+          Saved trip brochures
+          <select aria-label="Restore a saved trip brochure" value="" onChange={(event) => openSaved(event.target.value)}>
+            <option value="">{saved.length ? 'Choose a saved brochure…' : 'No saved brochures yet'}</option>
+            {saved.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
+          </select>
+        </label>
+        <span role="status">{notice}</span>
+      </div>
+      {shareError && <p className="planner-error" role="alert">{shareError}</p>}
+      <nav className="integrated-brochure-nav" aria-label="Brochure sections">
+        {[
+          ['brochure-cover', 'Cover'],
+          ['brochure-overview', 'Overview'],
+          ['brochure-highlights', 'Highlights'],
+          ['brochure-itinerary', 'Itinerary'],
+          ['brochure-events', 'Events'],
+          ['brochure-budget', 'Budget'],
+          ['brochure-links', 'Useful links'],
+          ['brochure-map', 'Map'],
+        ].map(([id, label]) => (
+          <a
+            className="button white small"
+            key={id}
+            href={`#${id}`}
+            onClick={(event) => {
+              event.preventDefault();
+              document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+      <header
+        className={`integrated-brochure-cover${places.some((place) => place.image) ? ' has-photo' : ''}`}
+        id="brochure-cover"
+        style={places.find((place) => place.image)
+          ? { backgroundImage: `linear-gradient(90deg,rgba(41,35,43,.78),rgba(41,35,43,.12)),url("${photoUrl(places.find((place) => place.image).image, 1600)}")` }
+          : undefined}
+      >
+        <span>TRAVORA · PERSONAL TRAVEL EDITION</span>
+        <label htmlFor="trip-brochure-title">Edit your title</label>
+        <input id="trip-brochure-title" value={title} onChange={(event) => setTitleAndStore(event.target.value)} placeholder={displayTitle} />
+        <p>{note || `A ${planner.destination || 'personal'} journey shaped by your own details and place selections.`}</p>
+        <label htmlFor="trip-brochure-note">Edit your cover note</label>
+        <textarea id="trip-brochure-note" value={note} onChange={(event) => setNoteAndStore(event.target.value)} placeholder="Add a note for your travel party" />
+      </header>
+      <section className="integrated-brochure-section" id="brochure-overview">
+        <span className="eyebrow">THE JOURNEY AT A GLANCE</span>
+        <h2>{planner.start || 'Starting location not set'} <i>to {planner.destination || 'destination not set'}.</i></h2>
+        <div className="brochure-fact-grid">
+          <p><b>Dates</b>{planner.date || 'Not set'}{planner.returnDate ? ` – ${planner.returnDate}` : ''}</p>
+          <p><b>Travel</b>{planner.transport || 'Not set'} · {planner.arrivalTime || 'Arrival time not set'} arrival · {planner.departureTime || 'Departure time not set'} departure</p>
+          <p><b>Travellers</b>{planner.travellers || 1}</p>
+          <p><b>Interests</b>{planner.interests?.length ? planner.interests.join(' · ') : 'Not specified'}</p>
+          <p><b>Trip budget</b>{money(budget.budget)} {currencyLabel}</p>
+          <p><b>Planned stops</b>{places.length}</p>
+        </div>
+        <label className="brochure-title-edit">
+          Place notes stay editable in My Trip
+          <span>Travel details can be changed in the Trip Planner; this brochure always reflects the current saved trip.</span>
+        </label>
+      </section>
+      <section className="integrated-brochure-section" id="brochure-highlights">
+        <div className="section-heading">
+          <div>
+            <span className="eyebrow">SELECTED BY YOU</span>
+            <h2>Your destination <i>highlights.</i></h2>
+          </div>
+          <a className="button white small" href="#destinations">Discover more places</a>
+        </div>
+        <div className="brochure-place-grid">
+          {places.length ? places.map((place) => (
+            <article className="integrated-place-card" key={place.id}>
+              {place.image ? <img src={photoUrl(place.image, 700)} alt={place.name} loading="lazy" /> : <div className="integrated-place-art"><span>⌖</span><b>Photograph unavailable</b></div>}
+              <span className="eyebrow">{place.category || 'Place'}{place.source === 'sample' ? ' · SAMPLE' : ''}</span>
+              <h3>{place.name}</h3>
+              <p>{place.description || 'No description is available in the saved place data.'}</p>
+              <small>{place.address || place.city || 'Address unavailable'}</small>
+              <small>{place.openingHours ? `Listed hours: ${place.openingHours} · verify with venue` : 'Opening hours unavailable'}</small>
+              <button type="button" className="button white small" onClick={() => onTogglePlace(place)}>Remove from My Trip</button>
+            </article>
+          )) : (
+            <p className="trip-data-note">No destinations selected yet. Add verified places from discovery to personalise this brochure.</p>
+          )}
+        </div>
+        {availablePlaces.some((place) => !places.some((selected) => isSamePlace(selected, place))) && (
+          <div className="brochure-add-places">
+            <h3>More places from discovery</h3>
+            <div className="brochure-place-grid">
+              {availablePlaces
+                .filter((place) => !places.some((selected) => isSamePlace(selected, place)))
+                .map((place) => (
+                  <article className="integrated-place-card" key={place.id}>
+                    <div className="integrated-place-art"><span>⌖</span><b>{place.category || 'Place'}</b></div>
+                    <h3>{place.name}</h3>
+                    <small>{place.address || place.city || 'Address unavailable'}</small>
+                    <button type="button" className="button white small" onClick={() => onAddPlace(place)}>Include in My Trip</button>
+                  </article>
+                ))}
+            </div>
+          </div>
+        )}
+      </section>
+      <section className="integrated-brochure-section" id="brochure-itinerary">
+        <span className="eyebrow">A PLAN BUILT AROUND YOUR STOPS</span>
+        <h2>Day by day, <i>at your pace.</i></h2>
+        <p className="trip-data-note">Unknown visit lengths use an explicitly provisional 90-minute planning slot. Opening hours and route time are shown only when available; verify venue information before travel.</p>
+        {itinerary.days.map((day) => (
+          <article className="integrated-brochure-day" key={day.date || day.index}>
+            <header><span>DAY {String(day.index).padStart(2, '0')}</span><b>{day.date || 'Trip date not set'}</b></header>
+            {day.items.map((place, index) => (
+              <div className="integrated-brochure-activity" key={place.id}>
+                <time>{formatBrochureTime(place.startMinutes)}–{formatBrochureTime(place.endMinutes)}</time>
+                <div><h3>{place.name}</h3><p>{place.category} · {place.address || place.city || 'Location unavailable'}</p><small>{place.estimatedDuration ? 'Planning estimate · ' : ''}{place.durationMinutes} minutes · {place.openingStatus}{place.transferBufferMinutes ? ' · 30-minute transfer buffer, not a route estimate' : ''}</small></div>
+                <div className="itinerary-place-actions">
+                  <button type="button" aria-label={`Move ${place.name} earlier`} disabled={index === 0} onClick={() => onMovePlace(place.id, -1)}>↑</button>
+                  <button type="button" aria-label={`Move ${place.name} later`} disabled={index === day.items.length - 1} onClick={() => onMovePlace(place.id, 1)}>↓</button>
+                </div>
+              </div>
+            ))}
+          </article>
+        ))}
+        {itinerary.unscheduled.length > 0 && <p className="planner-error">Needs more available time: {itinerary.unscheduled.map(({ place }) => place.name).join(', ')}.</p>}
+      </section>
+      <section className="integrated-brochure-section" id="brochure-events">
+        <span className="eyebrow">DATES TO LOOK FORWARD TO</span>
+        <h2>Events & <i>experiences.</i></h2>
+        <p className="trip-data-note">No verified live event feed is connected. These entries were added by you and should be checked with their organisers.</p>
+        {events.length ? events.map((item) => (
+          <article className="brochure-event-row" key={item.id}>
+            <b>{item.name}</b><span>{item.date} · {item.location}</span><p>{item.description}</p>
+            {item.url && <a href={item.url} target="_blank" rel="noreferrer">Organiser details ↗</a>}
+          </article>
+        )) : <p className="trip-data-note">No events have been added to this trip.</p>}
+      </section>
+      <section className="integrated-brochure-section" id="brochure-budget">
+        <span className="eyebrow">A CLEARER LITTLE PLAN</span>
+        <h2>Budget, <i>without guesswork.</i></h2>
+        <p>Only user-entered estimates are included. Blank categories are not priced; no confirmed costs are available here.</p>
+        <div className="brochure-budget-table">
+          {budget.expenses.map(({ category, amount }) => <div key={category}><span>{category}<small>Estimate · not confirmed</small></span><b>{money(amount)}</b></div>)}
+          <div><span>Estimated total<small>{planner.travellers} traveller{planner.travellers === 1 ? '' : 's'} · {money(budget.perTraveller)} per traveller</small></span><b>{money(budget.total)}</b></div>
+          <div><span>{budget.remaining >= 0 ? 'Budget remaining' : 'Over budget'}</span><b>{money(Math.abs(budget.remaining))}</b></div>
+        </div>
+      </section>
+      <section className="integrated-brochure-section" id="brochure-links">
+        <span className="eyebrow">KEEP THE GOOD DETAILS CLOSE</span>
+        <h2>Useful <i>travel links.</i></h2>
+        <ul className="brochure-useful-links">
+          <li><a href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">OpenStreetMap ↗</a> · verify place locations and map details</li>
+          {places.map((place) => (
+            <li key={place.id}><a href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(place.name + (place.city ? `, ${place.city}` : ''))}`} target="_blank" rel="noreferrer">Find {place.name} on OpenStreetMap ↗</a></li>
+          ))}
+          {events.filter((item) => item.url).map((item) => (
+            <li key={item.id}><a href={item.url} target="_blank" rel="noreferrer">{item.name} · organiser information ↗</a></li>
+          ))}
+        </ul>
+      </section>
+      <section className="integrated-brochure-section integrated-brochure-map-section" id="brochure-map">
+        <span className="eyebrow">THE PLACES, IN CONTEXT</span>
+        <h2>Your trip <i>on the map.</i></h2>
+        <p className="trip-data-note">Markers use the saved coordinates for selected places. A route and distance appear only when the route service returns valid road data.</p>
+        <DiscoveryMap
+          places={places}
+          selectedPlaces={places}
+          destinationLocation={destinationLocation}
+          onTogglePlace={onTogglePlace}
+          showControls={false}
+        />
+      </section>
+      <div className="brochure-bottom-actions">
+        <span>{places.length} selected · {itinerary.days.length} trip days · {money(budget.total)} entered estimates</span>
+        <div><button type="button" className="button white" onClick={saveBrochure}>Save changes</button><button type="button" className="button teal" onClick={() => window.print()}>Print / Save PDF</button></div>
+      </div>
+      <article className="brochure-print-sheet integrated-print-sheet">
+        <header>
+          {places.find((place) => place.image) && <img src={photoUrl(places.find((place) => place.image).image, 1400)} alt="" />}
+          <span>TRAVORA · PERSONAL TRAVEL EDITION</span><h1>{displayTitle}</h1>
+          <p>{planner.start || 'Starting location not set'} → {planner.destination || 'Destination not set'}</p>
+          <p>{planner.date || 'Dates not set'}{planner.returnDate ? ` – ${planner.returnDate}` : ''} · {planner.travellers} traveller{planner.travellers === 1 ? '' : 's'}</p>
+          {note && <p>{note}</p>}
+        </header>
+        <section><h2>Selected places</h2>{places.length ? <ul>{places.map((place) => <li key={place.id}><b>{place.name}</b> · {place.address || place.city || 'Address unavailable'}. {place.description || 'Description unavailable.'}</li>)}</ul> : <p>No places selected.</p>}</section>
+        <section><h2>Day-wise itinerary</h2>{itinerary.days.map((day) => <div key={day.date || day.index}><h3>Day {day.index} · {day.date || 'Date not set'}</h3><ul>{day.items.map((place) => <li key={place.id}>{formatBrochureTime(place.startMinutes)} · {place.name} · {place.durationMinutes} min{place.estimatedDuration ? ' (planning estimate)' : ''} · {place.openingStatus}</li>)}</ul></div>)}</section>
+        <section><h2>Events</h2>{events.length ? <ul>{events.map((item) => <li key={item.id}>{item.date} · {item.name} · {item.location}{item.url ? ` · ${item.url}` : ''}</li>)}</ul> : <p>No events added within the trip dates.</p>}</section>
+        <section><h2>Estimated budget</h2><ul>{budget.expenses.map(({ category, amount }) => <li key={category}>{category}: {money(amount)} estimate</li>)}</ul><p>Total {money(budget.total)} · Budget {money(budget.budget)} · Remaining {money(budget.remaining)}</p></section>
+        <section><h2>Map references</h2><ul>{places.map((place) => <li key={place.id}>{place.name}: {place.location ? `${place.location.lat}, ${place.location.lng}` : 'Coordinates unavailable'}</li>)}</ul><p>Interactive map tiles are available in the online brochure; map tiles are not embedded in this print version.</p></section>
+        <footer>Prepared with TRAVORA · Verify opening hours, event details and travel conditions before departure.</footer>
+      </article>
+    </section>
+  );
+}
+
+export default function TravelBrochure(props) {
+  if (props.planner) return <TripBrochure {...props} />;
+  return <SavedSampleBrochure isIndia={props.isIndia} money={props.money} />;
 }

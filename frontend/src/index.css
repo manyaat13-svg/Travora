@@ -15,7 +15,7 @@ html {
 }
 
 body {
-  min-width: 320px;
+  min-width: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

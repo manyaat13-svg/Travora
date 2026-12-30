@@ -107,10 +107,22 @@ The goal is to maximise meaningful travel experiences while minimising planning 
 | Backend | Python + FastAPI |
 | Database | Supabase |
 | AI Integration | Google Gemini API |
-| Maps & Navigation | Google Maps Platform |
+| Maps & Navigation | React Leaflet, OpenStreetMap, Nominatim, OSRM |
 | Deployment | Vercel + Backend Hosting |
 
 External event, transport and booking integrations will be explored as development progresses.
+
+## 🗺️ Open map setup
+
+TRAVORA uses React Leaflet with OpenStreetMap tiles, Nominatim destination geocoding and OSRM road routes. No API key is needed. Copy `frontend/.env.example` to `frontend/.env.local` only if you want to change the service endpoints, then restart Vite.
+
+Nominatim requests are cached and spaced at least 1.1 seconds apart, with no search-as-you-type. Keep public Nominatim usage moderate, show OpenStreetMap attribution, and switch to another/self-hosted geocoder if traffic grows. The public OSRM demo is best effort and has no uptime guarantee; self-host OSRM for production traffic. Route lines and distances appear only after OSRM returns valid route data.
+
+## Local trip planning
+
+The planner saves trip details, selected places, editable expense estimates and manually added events in browser localStorage. The itinerary is generated deterministically from the saved dates, arrival/departure window, available place durations and supported opening-hours data. When duration or opening-hours information is missing or unsupported, the interface says so; unknown visit lengths use an explicitly provisional 90-minute planning slot. Local transfer buffers are planning allowances, not route estimates.
+
+The free public services do not provide verified place photographs, ratings or a dependable event feed. OpenStreetMap search results are shown without fabricated ratings or images; clearly labelled sample listings are illustrative. Events must be added from information verified by the traveller. The offline trip companion answers from saved trip data and does not call an AI provider. Brochure sharing uses the browser share sheet when available, and PDF export uses the browser print dialog. All trip and brochure data remains on the current device unless a traveller shares a summary themselves.
 
 ## 🏗️ System Architecture
 

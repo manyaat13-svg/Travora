@@ -1,6 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
-import TravelBrochure from './Brochure.jsx';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import DiscoveryMap from './DiscoveryMap.jsx';
+import {
+  geocodeWithNominatim,
+  isSamePlace,
+  searchNominatimLocations,
+  validMapLocation,
+} from './OpenMapServices.js';
+import { buildItinerary, calculateBudget } from './tripPlanning.js';
+import TripCompanion from './TripCompanion.jsx';
 import './App.css';
+
+const TravelBrochure = lazy(() => import('./Brochure.jsx'));
 
 const photos = {
   amalfi: 'photo-1533587851505-d119e13fa0d7',
@@ -331,17 +341,236 @@ const indiaExperiences = [
   ['Events & Festivals', 'An evening of music by the ghats', 'varanasi'],
   ['Hidden Gems', 'Find a quiet Kerala backwater', 'kerala'],
 ];
+// Sample discovery records use a stable shape that can be populated by a places API later.
+const attractionCatalog = [
+  {
+    id: 'jaipur-amber-fort', city: 'Jaipur', name: 'Amber Fort', category: 'History',
+    description: 'Explore hilltop courtyards, mirrored halls and sweeping views over Maota Lake.',
+    duration: '2–3 hours', image: 'jaipur', interests: ['History', 'Culture', 'Photography'],
+  },
+  {
+    id: 'jaipur-hawa-mahal', city: 'Jaipur', name: 'Hawa Mahal', category: 'Culture',
+    description: 'See Jaipur’s famous pink façade and its finely carved lattice windows.',
+    duration: '1–2 hours', image: 'jaipur', interests: ['Culture', 'History', 'Photography'],
+  },
+  {
+    id: 'jaipur-bazaars', city: 'Jaipur', name: 'Johari Bazaar', category: 'Shopping',
+    description: 'Browse colourful lanes known for textiles, jewellery and local crafts.',
+    duration: '2 hours', image: 'city', interests: ['Shopping', 'Culture', 'Food'],
+  },
+  {
+    id: 'jaipur-food-walk', city: 'Jaipur', name: 'Old City Food Walk', category: 'Food',
+    description: 'Sample kachori, sweets and family-run favourites around the old city.',
+    duration: '2–3 hours', image: 'food', interests: ['Food', 'Culture'],
+  },
+  {
+    id: 'paros-naoussa', city: 'Paros', name: 'Naoussa Harbour', category: 'Beaches',
+    description: 'Wander a waterfront village of whitewashed lanes, fishing boats and coves.',
+    duration: '2–3 hours', image: 'greece', interests: ['Beaches', 'Food', 'Photography'],
+  },
+  {
+    id: 'paros-kolymbithres', city: 'Paros', name: 'Kolymbithres Beach', category: 'Beaches',
+    description: 'Relax beside sculpted granite formations and clear, sheltered water.',
+    duration: 'Half day', image: 'island', interests: ['Beaches', 'Nature', 'Photography'],
+  },
+  {
+    id: 'paros-parikia', city: 'Paros', name: 'Parikia Old Town', category: 'History',
+    description: 'Follow quiet alleys to the old port and the Byzantine church of Panagia Ekatontapiliani.',
+    duration: '1–2 hours', image: 'coast', interests: ['History', 'Culture', 'Photography'],
+  },
+  {
+    id: 'athens-acropolis', city: 'Athens', name: 'Acropolis of Athens', category: 'History',
+    description: 'Visit the hilltop monuments and take in broad views across the city.',
+    duration: '2–3 hours', image: 'city', interests: ['History', 'Culture', 'Photography'],
+  },
+  {
+    id: 'athens-plaka', city: 'Athens', name: 'Plaka Neighbourhood', category: 'Food',
+    description: 'Discover leafy lanes, small tavernas and shops beneath the Acropolis.',
+    duration: '2–3 hours', image: 'food', interests: ['Food', 'Culture', 'Shopping'],
+  },
+  {
+    id: 'kyoto-fushimi', city: 'Kyoto', name: 'Fushimi Inari Shrine', category: 'Culture',
+    description: 'Walk through bright vermilion gates along the forested mountain paths.',
+    duration: '2–3 hours', image: 'kyoto', interests: ['Culture', 'Nature', 'Photography'],
+  },
+  {
+    id: 'kyoto-arashiyama', city: 'Kyoto', name: 'Arashiyama Bamboo Grove', category: 'Nature',
+    description: 'Take a peaceful walk through towering bamboo near the river district.',
+    duration: '1–2 hours', image: 'hike', interests: ['Nature', 'Photography'],
+  },
+  {
+    id: 'goa-palolem', city: 'Goa', name: 'Palolem Beach', category: 'Beaches',
+    description: 'Unwind on a crescent-shaped shore lined with palms and calm water.',
+    duration: 'Half day', image: 'goa', interests: ['Beaches', 'Nature', 'Photography'],
+  },
+  {
+    id: 'goa-fontainhas', city: 'Goa', name: 'Fontainhas Latin Quarter', category: 'Culture',
+    description: 'Explore colourful heritage homes, art-filled corners and quiet cafés.',
+    duration: '1–2 hours', image: 'city', interests: ['Culture', 'History', 'Photography'],
+  },
+  {
+    id: 'leh-pangong', city: 'Leh', name: 'Pangong Lake', category: 'Nature',
+    description: 'Take in high-altitude mountain scenery around the lake’s changing blue water.',
+    duration: 'Full day', image: 'ladakh', interests: ['Nature', 'Adventure', 'Photography'],
+  },
+  {
+    id: 'leh-khardung-la', city: 'Leh', name: 'Khardung La', category: 'Adventure',
+    description: 'Travel a dramatic mountain pass with wide views of the Ladakh ranges.',
+    duration: 'Half day', image: 'hike', interests: ['Adventure', 'Nature', 'Photography'],
+  },
+  {
+    id: 'varanasi-dashashwamedh', city: 'Varanasi', name: 'Dashashwamedh Ghat', category: 'Culture',
+    description: 'Experience the riverfront steps and the rituals that shape the old city’s daily rhythm.',
+    duration: '1–2 hours', image: 'varanasi', interests: ['Culture', 'History', 'Photography'],
+  },
+  {
+    id: 'varanasi-sarnath', city: 'Varanasi', name: 'Sarnath', category: 'History',
+    description: 'Visit an important Buddhist pilgrimage site with peaceful gardens and historic remains.',
+    duration: '2–3 hours', image: 'varanasi', interests: ['History', 'Culture', 'Nature'],
+  },
+  {
+    id: 'alappuzha-backwaters', city: 'Alappuzha', name: 'Alappuzha Backwaters', category: 'Nature',
+    description: 'Glide past quiet canals, coconut palms and village life along the waterways.',
+    duration: 'Half day', image: 'kerala', interests: ['Nature', 'Photography'],
+  },
+  {
+    id: 'alappuzha-beach', city: 'Alappuzha', name: 'Alappuzha Beach', category: 'Beaches',
+    description: 'Take a breezy shoreline walk and watch the evening light over the Arabian Sea.',
+    duration: '1–2 hours', image: 'coast', interests: ['Beaches', 'Nature', 'Photography'],
+  },
+  {
+    id: 'manali-solang', city: 'Manali', name: 'Solang Valley', category: 'Adventure',
+    description: 'Spend time among open mountain views and seasonal outdoor activities.',
+    duration: 'Half day', image: 'hike', interests: ['Adventure', 'Nature', 'Photography'],
+  },
+  {
+    id: 'manali-old-town', city: 'Manali', name: 'Old Manali', category: 'Food',
+    description: 'Explore café-lined lanes, small shops and views toward the surrounding peaks.',
+    duration: '2 hours', image: 'alps', interests: ['Food', 'Shopping', 'Nature'],
+  },
+  {
+    id: 'amalfi-ravello', city: 'Amalfi Coast', name: 'Ravello Gardens', category: 'Nature',
+    description: 'Walk through hillside gardens overlooking the coastline and deep blue water.',
+    duration: '2 hours', image: 'amalfi', interests: ['Nature', 'Photography', 'Culture'],
+  },
+  {
+    id: 'bali-ubud', city: 'Bali', name: 'Ubud Rice Terraces', category: 'Nature',
+    description: 'Follow footpaths through vivid green terraces and small farming villages.',
+    duration: '2–3 hours', image: 'bali', interests: ['Nature', 'Photography', 'Culture'],
+  },
+  {
+    id: 'iceland-godafoss', city: 'Iceland', name: 'Goðafoss Waterfall', category: 'Nature',
+    description: 'See a broad waterfall framed by rugged northern Iceland scenery.',
+    duration: '1–2 hours', image: 'iceland', interests: ['Nature', 'Adventure', 'Photography'],
+  },
+];
+const attractionCoordinates = {
+  'jaipur-amber-fort': [26.9855, 75.8513],
+  'jaipur-hawa-mahal': [26.9239, 75.8267],
+  'jaipur-bazaars': [26.9209, 75.8267],
+  'jaipur-food-walk': [26.9209, 75.8267],
+  'paros-naoussa': [37.1203, 25.2367],
+  'paros-kolymbithres': [37.1174, 25.2257],
+  'paros-parikia': [37.0852, 25.1502],
+  'athens-acropolis': [37.9715, 23.7257],
+  'athens-plaka': [37.9728, 23.7291],
+  'kyoto-fushimi': [34.9671, 135.7727],
+  'kyoto-arashiyama': [35.0094, 135.6668],
+  'goa-palolem': [15.0100, 74.0232],
+  'goa-fontainhas': [15.4961, 73.8295],
+  'leh-pangong': [33.7595, 78.6674],
+  'leh-khardung-la': [34.2783, 77.6041],
+  'varanasi-dashashwamedh': [25.3065, 83.0106],
+  'varanasi-sarnath': [25.3810, 83.0210],
+  'alappuzha-backwaters': [9.4981, 76.3389],
+  'alappuzha-beach': [9.4900, 76.3150],
+  'manali-solang': [32.3160, 77.1570],
+  'manali-old-town': [32.2520, 77.1850],
+  'amalfi-ravello': [40.6490, 14.6110],
+  'bali-ubud': [-8.4310, 115.2790],
+  'iceland-godafoss': [65.6826, -17.5502],
+};
+const attractionRecords = attractionCatalog.map((place) => {
+  const [lat, lng] = attractionCoordinates[place.id] || [];
+  return { ...place, location: Number.isFinite(lat) ? { lat, lng } : null };
+});
+const fallbackAttractions = [
+  {
+    id: 'local-walk', name: 'Historic Centre Walk', category: 'Culture',
+    description: 'Get to know local architecture, everyday neighbourhood life and small landmarks.',
+    duration: '1–2 hours', image: 'city', interests: ['Culture', 'History', 'Photography'],
+  },
+  {
+    id: 'local-market', name: 'Market & Food Streets', category: 'Food',
+    description: 'Browse a lively local market and pause for regional snacks along the way.',
+    duration: '2 hours', image: 'food', interests: ['Food', 'Shopping', 'Culture'],
+  },
+  {
+    id: 'local-outdoors', name: 'Scenic Outdoor Escape', category: 'Nature',
+    description: 'Make room for a relaxed outdoor stop and a few memorable views.',
+    duration: '2–3 hours', image: 'coast', interests: ['Nature', 'Adventure', 'Photography'],
+  },
+];
 const navItems = [
   ['Discover', 'home'],
   ['Destinations', 'destinations'],
   ['Stays', 'stays'],
   ['Experiences', 'experiences'],
+  ['Plan a trip', 'planner'],
   ['Brochure', 'brochure'],
   ['My Trips', 'trips'],
+  ['What If?', 'whatif'],
 ];
 const localDate = new Date();
 localDate.setMinutes(localDate.getMinutes() - localDate.getTimezoneOffset());
 const today = localDate.toISOString().slice(0, 10);
+const formatTripTime = (minutes) =>
+  `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+const tripInterests = [
+  'Nature',
+  'Adventure',
+  'Food',
+  'Culture',
+  'Shopping',
+  'History',
+  'Beaches',
+  'Photography',
+];
+const getDefaultPlanner = () => ({
+  start: localStorage.getItem('travora-region') === 'india' ? 'Delhi' : 'Athens',
+  destination: localStorage.getItem('travora-region') === 'india' ? 'Jaipur' : 'Paros',
+  date: '',
+  returnDate: '',
+  arrivalTime: '10:30',
+  departureTime: '18:00',
+  transport: 'Train',
+  travellers: 2,
+  budget: '25000',
+  interests: [],
+  selectedPlaces: [],
+  expenses: {},
+  placeExpenses: {},
+  localEvents: [],
+  itineraryOrder: null,
+});
+const getStoredPlanner = () => {
+  try {
+    const saved = localStorage.getItem('travora-trip-details');
+    if (!saved) return getDefaultPlanner();
+    const stored = JSON.parse(saved);
+    return {
+      ...getDefaultPlanner(),
+      ...stored,
+      selectedPlaces: Array.isArray(stored.selectedPlaces) ? stored.selectedPlaces : [],
+      interests: Array.isArray(stored.interests) ? stored.interests : [],
+      expenses: stored.expenses && typeof stored.expenses === 'object' ? stored.expenses : {},
+      placeExpenses: stored.placeExpenses && typeof stored.placeExpenses === 'object' ? stored.placeExpenses : {},
+      localEvents: Array.isArray(stored.localEvents) ? stored.localEvents : [],
+    };
+  } catch {
+    return getDefaultPlanner();
+  }
+};
 
 function Photo({ name, alt, className = '', ...props }) {
   const width = props.width || (props.priority ? 1800 : 760);
@@ -488,14 +717,7 @@ function App() {
     setStayAmenities([]);
     setExperienceType('All experiences');
     setStayNotice('');
-    setPlanner((old) => ({
-      ...old,
-      start: value === 'india' ? 'Delhi' : 'Athens',
-      destination: value === 'india' ? 'Jaipur' : 'Paros',
-      budget: value === 'india' ? '25000' : '1500',
-      transport: value === 'india' ? 'Train' : 'Ferry',
-      interest: value === 'india' ? 'Cultural' : 'Sea, local food & slow mornings',
-    }));
+    setPlanner((old) => ({ ...old, start: value === 'india' ? 'Delhi' : 'Athens' }));
   };
   const [page, setPage] = useState(location.hash.slice(1) || 'home');
   const [mobileOpen, setMobileOpen] = useState(false),
@@ -527,33 +749,118 @@ function App() {
   const [booking, setBooking] = useState({ date: '', guests: 2, transfer: false });
   const [destType, setDestType] = useState('All Places'),
     [selectedStop, setSelectedStop] = useState(''),
+    [placeSearch, setPlaceSearch] = useState(''),
+    [locationSearchResults, setLocationSearchResults] = useState(null),
+    [locationSearchStatus, setLocationSearchStatus] = useState('idle'),
+    [locationSearchError, setLocationSearchError] = useState(''),
+    [searchRequest, setSearchRequest] = useState(null),
+    [focusedPlace, setFocusedPlace] = useState(null),
+    [mapFocusKey, setMapFocusKey] = useState(0),
+    [placeCategory, setPlaceCategory] = useState('All categories'),
+    [placeInterest, setPlaceInterest] = useState('All interests'),
+    [customPlaceForm, setCustomPlaceForm] = useState({
+      name: '',
+      city: '',
+      category: 'Attraction',
+      description: '',
+      durationMinutes: '',
+    }),
+    [customPlaceStatus, setCustomPlaceStatus] = useState(''),
     [stayType, setStayType] = useState('All stays'),
     [mapMode, setMapMode] = useState(false),
     [guestCount, setGuestCount] = useState(2);
   const [experienceType, setExperienceType] = useState('All experiences'),
     [copyNotice, setCopyNotice] = useState(''),
     [loginNotice, setLoginNotice] = useState(''),
-    [day, setDay] = useState(1),
-    [scenario, setScenario] = useState('Train Delayed'),
-    [tripSaved, setTripSaved] = useState(false);
+    [scenario, setScenario] = useState('Arrive late'),
+    [whatIfDelay, setWhatIfDelay] = useState(60),
+    [whatIfPlaceId, setWhatIfPlaceId] = useState(''),
+    [whatIfDateShift, setWhatIfDateShift] = useState(1),
+    [whatIfPreview, setWhatIfPreview] = useState(null),
+    [eventForm, setEventForm] = useState({
+      name: '',
+      date: '',
+      location: '',
+      description: '',
+      url: '',
+    }),
+    [eventError, setEventError] = useState(''),
+    [tripSaved, setTripSaved] = useState(false),
+    [tripError, setTripError] = useState('');
   const [stayDates, setStayDates] = useState({ checkIn: '', checkOut: '' }),
     [stayRating, setStayRating] = useState(0),
     [stayAmenities, setStayAmenities] = useState([]),
     [stayNotice, setStayNotice] = useState('');
   const budgetOptions = isIndia ? [12000, 25000, 40000] : [1200, 1600, 2000];
   const budgetIsPreset = [isIndia ? 50000 : 2500, ...budgetOptions].includes(budget);
-  const [planner, setPlanner] = useState({
-    start: localStorage.getItem('travora-region') === 'india' ? 'Delhi' : 'Athens',
-    destination: localStorage.getItem('travora-region') === 'india' ? 'Jaipur' : 'Paros',
-    date: '',
-    returnDate: '',
-    budget: localStorage.getItem('travora-region') === 'india' ? '25000' : '1500',
-    transport: localStorage.getItem('travora-region') === 'india' ? 'Train' : 'Ferry',
-    interest:
-      localStorage.getItem('travora-region') === 'india'
-        ? 'Cultural'
-        : 'Sea, local food & slow mornings',
+  const [planner, setPlanner] = useState(getStoredPlanner);
+  const searchSequenceRef = useRef(0);
+  const [placeLocations, setPlaceLocations] = useState({});
+  const [savedDestinationLocation, setDestinationLocation] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('travora-destination-location') || 'null');
+      return saved?.destination === planner.destination && validMapLocation(saved.location)
+        ? saved
+        : null;
+    } catch {
+      return null;
+    }
   });
+  const destinationLocation =
+    savedDestinationLocation?.destination === planner.destination ? savedDestinationLocation : null;
+  const destinationRequestRef = useRef(0);
+  const destinationQueryRef = useRef(planner.destination);
+  const [destinationLookup, setDestinationLookup] = useState({
+    query: planner.destination,
+    status: savedDestinationLocation ? 'ready' : 'idle',
+    error: '',
+  });
+  const destinationLookupStatus =
+    destinationLookup.query === planner.destination ? destinationLookup.status : 'idle';
+  const destinationLookupError =
+    destinationLookup.query === planner.destination ? destinationLookup.error : '';
+  const [geocodeStatus, setGeocodeStatus] = useState('idle');
+  const [geocodeMessage, setGeocodeMessage] = useState('');
+  const updatePlanner = (changes) => {
+    if (Object.hasOwn(changes, 'destination')) destinationRequestRef.current += 1;
+    setPlanner((current) => ({ ...current, ...changes }));
+    setTripSaved(false);
+    setTripError('');
+  };
+
+  useEffect(() => {
+    if (destinationQueryRef.current === planner.destination) return;
+    destinationQueryRef.current = planner.destination;
+    destinationRequestRef.current += 1;
+  }, [planner.destination]);
+
+  useEffect(() => {
+    localStorage.setItem('travora-trip-details', JSON.stringify(planner));
+  }, [planner]);
+
+  useEffect(() => {
+    if (!searchRequest) return undefined;
+    let cancelled = false;
+    const { query, id } = searchRequest;
+    const timer = window.setTimeout(() => {
+      searchNominatimLocations(query)
+        .then((results) => {
+          if (cancelled || id !== searchSequenceRef.current) return;
+          setLocationSearchResults(results);
+          setLocationSearchStatus(results.length ? 'ready' : 'empty');
+        })
+        .catch((error) => {
+          if (cancelled || id !== searchSequenceRef.current) return;
+          setLocationSearchResults([]);
+          setLocationSearchStatus('error');
+          setLocationSearchError(error.message || 'Location search failed. Please try again.');
+        });
+    }, 500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchRequest]);
 
   useEffect(() => {
     const onHash = () => {
@@ -700,6 +1007,375 @@ function App() {
       ),
     [activeTours, destType, query],
   );
+  const destinationAttractions = useMemo(() => {
+    const destination = planner.destination.trim();
+    const matching = attractionRecords.filter((place) => {
+      const city = place.city.toLowerCase();
+      const selectedCity = destination.toLowerCase();
+      return (
+        selectedCity &&
+        (city === selectedCity || selectedCity.includes(city) || city.includes(selectedCity))
+      );
+    });
+    if (matching.length) return matching;
+    return fallbackAttractions.map((place) => ({
+      ...place,
+      id: `${destination.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${place.id}`,
+      city: destination || 'Your destination',
+    }));
+  }, [planner.destination]);
+  const sampleAttractions = useMemo(
+    () =>
+      destinationAttractions.map((place) => ({
+        ...place,
+        source: place.source || 'sample',
+        ...(placeLocations[place.id] || {}),
+      })),
+    [destinationAttractions, placeLocations],
+  );
+  const availableAttractions = useMemo(
+    () =>
+      locationSearchStatus === 'ready'
+        ? locationSearchResults || []
+        : locationSearchStatus === 'idle' && !placeSearch.trim()
+          ? sampleAttractions
+          : [],
+    [locationSearchResults, locationSearchStatus, placeSearch, sampleAttractions],
+  );
+  const filteredAttractions = useMemo(
+    () =>
+      availableAttractions.filter((place) => {
+        const textMatches =
+          locationSearchStatus === 'ready' ||
+          `${place.name} ${place.category} ${place.description} ${place.address || ''} ${place.city}`
+            .toLowerCase()
+            .includes(placeSearch.toLowerCase());
+        const categoryMatches =
+          placeCategory === 'All categories' || place.category === placeCategory;
+        const searchablePlace = `${place.name} ${place.category} ${place.description || ''} ${place.interests?.join(' ') || ''}`.toLowerCase();
+        const interestWords = {
+          Nature: /nature|park|garden|forest|water|beach|coast|viewpoint|hike|outdoor/,
+          Adventure: /adventure|hike|trail|climb|sport|outdoor/,
+          Food: /food|restaurant|cafe|coffee|bakery|market|bar|pub/,
+          Culture: /culture|historic|history|museum|gallery|temple|church|theatre|attraction/,
+          Shopping: /shop|market|mall|bazaar/,
+          History: /historic|history|museum|monument|archaeological|castle|fort/,
+          Beaches: /beach|coast|water|swim|harbour|harbor/,
+          Photography: /view|scenic|nature|landscape|attraction|tourism/,
+        };
+        const interestFilterMatches =
+          placeInterest === 'All interests' ||
+          place.interests?.includes(placeInterest) ||
+          interestWords[placeInterest]?.test(searchablePlace);
+        const preferenceMatches =
+          place.source === 'nominatim' ||
+          planner.interests.length === 0 ||
+          planner.interests.some((interest) => place.interests?.includes(interest));
+        return textMatches && categoryMatches && interestFilterMatches && preferenceMatches;
+      }),
+    [availableAttractions, locationSearchStatus, placeCategory, placeInterest, placeSearch, planner.interests],
+  );
+  const attractionCategories = useMemo(
+    () => [...new Set(availableAttractions.map((place) => place.category))].sort(),
+    [availableAttractions],
+  );
+  const itinerary = useMemo(
+    () => buildItinerary(planner.selectedPlaces, planner),
+    [planner],
+  );
+  const budgetSummary = useMemo(() => calculateBudget(planner), [planner]);
+  const tripEvents = useMemo(
+    () =>
+      (planner.localEvents || []).filter(
+        (item) =>
+          !planner.date ||
+          !planner.returnDate ||
+          (item.date >= planner.date && item.date <= planner.returnDate),
+      ),
+    [planner.date, planner.localEvents, planner.returnDate],
+  );
+  const eventsOutsideTrip =
+    planner.date && planner.returnDate ? planner.localEvents.length - tripEvents.length : 0;
+  const brochurePlaces = useMemo(
+    () =>
+      [
+        ...new Map(
+          [...availableAttractions, ...planner.selectedPlaces].map((place) => [place.id, place]),
+        ).values(),
+      ],
+    [availableAttractions, planner.selectedPlaces],
+  );
+  const locateDestination = async () => {
+    if (!planner.destination.trim()) {
+      setDestinationLookup({
+        query: planner.destination,
+        status: 'error',
+        error: 'Add a destination in the Trip Planner first.',
+      });
+      return;
+    }
+    const requestId = destinationRequestRef.current + 1;
+    destinationRequestRef.current = requestId;
+    const query = planner.destination.trim();
+    setDestinationLookup({ query: planner.destination, status: 'loading', error: '' });
+    try {
+      const result = await geocodeWithNominatim(query);
+      if (requestId !== destinationRequestRef.current) return;
+      if (!result || !validMapLocation(result.location)) throw new Error(`Nominatim could not find ${query}.`);
+      const saved = { ...result, destination: planner.destination };
+      setDestinationLocation(saved);
+      let saveError = '';
+      try {
+        localStorage.setItem('travora-destination-location', JSON.stringify(saved));
+      } catch {
+        saveError = 'Location found for this session, but could not be saved to browser storage.';
+      }
+      setDestinationLookup({ query: planner.destination, status: 'ready', error: saveError });
+    } catch (error) {
+      if (requestId !== destinationRequestRef.current) return;
+      setDestinationLookup({
+        query: planner.destination,
+        status: 'error',
+        error: error.message || 'The destination could not be located.',
+      });
+    }
+  };
+  const toggleDiscoveryPlace = (place) => {
+    setFocusedPlace(place);
+    setMapFocusKey((value) => value + 1);
+    const matching = planner.selectedPlaces.find((item) => isSamePlace(item, place));
+    updatePlanner({
+      selectedPlaces: matching
+        ? planner.selectedPlaces.filter((item) => !isSamePlace(item, place))
+        : [...planner.selectedPlaces, place],
+      itineraryOrder: null,
+    });
+  };
+  const selectDiscoveryPlace = (place) => {
+    setFocusedPlace(place);
+    setMapFocusKey((value) => value + 1);
+    if (!planner.selectedPlaces.some((item) => isSamePlace(item, place))) {
+      updatePlanner({ selectedPlaces: [...planner.selectedPlaces, place], itineraryOrder: null });
+    }
+  };
+  const moveTripPlace = (placeId, direction) => {
+    const currentOrder =
+      planner.itineraryOrder || planner.selectedPlaces.map((place) => place.id);
+    const index = currentOrder.indexOf(placeId);
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= currentOrder.length) return;
+    const nextOrder = [...currentOrder];
+    [nextOrder[index], nextOrder[nextIndex]] = [nextOrder[nextIndex], nextOrder[index]];
+    updatePlanner({ itineraryOrder: nextOrder });
+  };
+  const addCustomPlace = async (event) => {
+    event.preventDefault();
+    const name = customPlaceForm.name.trim();
+    const city = customPlaceForm.city.trim() || planner.destination.trim();
+    if (!name || !city) {
+      setCustomPlaceStatus('Add a place name and city or destination.');
+      return;
+    }
+    setCustomPlaceStatus('Finding its map location…');
+    try {
+      const result = await geocodeWithNominatim(`${name}, ${city}`);
+      if (!result || !validMapLocation(result.location)) {
+        setCustomPlaceStatus('No accurate map location was returned. Check the place name and city.');
+        return;
+      }
+      const place = {
+        id: `user-place-${Date.now()}`,
+        name,
+        city,
+        category: customPlaceForm.category,
+        address: result.address,
+        description: customPlaceForm.description.trim(),
+        durationMinutes: customPlaceForm.durationMinutes
+          ? Number(customPlaceForm.durationMinutes)
+          : null,
+        durationEstimate: Boolean(customPlaceForm.durationMinutes),
+        location: result.location,
+        image: '',
+        interests: [],
+        source: 'user',
+      };
+      if (planner.selectedPlaces.some((selected) => isSamePlace(selected, place))) {
+        setCustomPlaceStatus('That place is already in My Trip.');
+        return;
+      }
+      updatePlanner({
+        selectedPlaces: [...planner.selectedPlaces, place],
+        itineraryOrder: null,
+      });
+      setFocusedPlace(place);
+      setMapFocusKey((value) => value + 1);
+      setCustomPlaceForm({
+        name: '',
+        city: '',
+        category: 'Attraction',
+        description: '',
+        durationMinutes: '',
+      });
+      setCustomPlaceStatus(`${name} added to My Trip with a verified map result.`);
+    } catch (error) {
+      setCustomPlaceStatus(error.message || 'Could not find that place. Try again.');
+    }
+  };
+  const addLocalEvent = (event) => {
+    event.preventDefault();
+    setEventError('');
+    const name = eventForm.name.trim();
+    const date = eventForm.date;
+    const location = eventForm.location.trim();
+    const description = eventForm.description.trim();
+    const url = eventForm.url.trim();
+    if (!name || !date || !location || !description) {
+      setEventError('Add an event name, date, location and description.');
+      return;
+    }
+    if (url && !/^https:\/\/\S+$/i.test(url)) {
+      setEventError('Use a verified HTTPS event or organiser link.');
+      return;
+    }
+    const newEvent = {
+      id: `event-${Date.now()}`,
+      name,
+      date,
+      location,
+      description,
+      url,
+      source: 'manual',
+    };
+    updatePlanner({ localEvents: [...planner.localEvents, newEvent] });
+    setEventForm({ name: '', date: '', location: '', description: '', url: '' });
+  };
+  const previewWhatIf = (event) => {
+    event.preventDefault();
+    let nextPlanner = { ...planner };
+    let changes = [];
+    let affected = [];
+    if (scenario === 'Arrive late') {
+      const [hours = '09', minutes = '00'] = (planner.arrivalTime || '09:00').split(':');
+      const totalMinutes = Math.min(1439, Number(hours) * 60 + Number(minutes) + Number(whatIfDelay));
+      nextPlanner.arrivalTime = `${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
+      changes = [`Arrival moved ${whatIfDelay} minutes later, to ${nextPlanner.arrivalTime}.`];
+    } else if (scenario === 'Skip a destination') {
+      const place = planner.selectedPlaces.find((item) => item.id === (whatIfPlaceId || planner.selectedPlaces[0]?.id));
+      if (!place) {
+        setTripError('Choose a selected destination to simulate skipping.');
+        return;
+      }
+      affected = [place];
+      nextPlanner.selectedPlaces = planner.selectedPlaces.filter((item) => item.id !== place.id);
+      nextPlanner.itineraryOrder = null;
+      changes = [`${place.name} is removed from this proposed trip change.`];
+    } else if (scenario === 'Add a destination') {
+      const place = brochurePlaces.find(
+        (item) =>
+          item.id === whatIfPlaceId &&
+          !planner.selectedPlaces.some((selected) => isSamePlace(selected, item)),
+      );
+      if (!place) {
+        setTripError('Choose an available place first, or add one from destination discovery.');
+        return;
+      }
+      nextPlanner.selectedPlaces = [...planner.selectedPlaces, place];
+      nextPlanner.itineraryOrder = null;
+      changes = [`${place.name} is added to the proposed trip.`];
+    } else if (scenario === 'Rain plan') {
+      affected = planner.selectedPlaces.filter((place) =>
+        /nature|park|beach|water|outdoor|hike|mountain/i.test(`${place.category} ${place.name}`),
+      );
+      nextPlanner.selectedPlaces = planner.selectedPlaces.filter((place) => !affected.includes(place));
+      nextPlanner.itineraryOrder = null;
+      changes = affected.length
+        ? [`${affected.length} outdoor stop${affected.length === 1 ? '' : 's'} removed from the proposed itinerary. Weather is not live or verified.`]
+        : ['No selected place is clearly marked outdoors; the itinerary stays unchanged. Weather is not live or verified.'];
+    } else if (scenario === 'Change travel date') {
+      if (!planner.date || !planner.returnDate) {
+        setTripError('Set both trip dates before simulating a date change.');
+        return;
+      }
+      const shiftDate = (date) => {
+        const shifted = new Date(`${date}T00:00:00Z`);
+        shifted.setUTCDate(shifted.getUTCDate() + Number(whatIfDateShift));
+        return shifted.toISOString().slice(0, 10);
+      };
+      nextPlanner.date = shiftDate(planner.date);
+      nextPlanner.returnDate = shiftDate(planner.returnDate);
+      changes = [`Trip dates move ${whatIfDateShift} day${whatIfDateShift === 1 ? '' : 's'} later.`];
+    }
+    setTripError('');
+    setWhatIfPreview({
+      scenario,
+      planner: nextPlanner,
+      itinerary: buildItinerary(nextPlanner.selectedPlaces, nextPlanner),
+      changes,
+      affected,
+    });
+  };
+  const confirmWhatIf = () => {
+    if (!whatIfPreview) return;
+    setPlanner(whatIfPreview.planner);
+    setWhatIfPreview(null);
+    setTripSaved(true);
+    setTripError('');
+  };
+  const submitLocationSearch = (event) => {
+    event.preventDefault();
+    const query = placeSearch.trim();
+    searchSequenceRef.current += 1;
+    setSearchRequest(null);
+    setLocationSearchResults([]);
+    setFocusedPlace(null);
+    setPlaceCategory('All categories');
+    if (!query) {
+      setLocationSearchStatus('empty');
+      setLocationSearchError('Enter a city, landmark, restaurant or attraction to search.');
+      return;
+    }
+    setLocationSearchStatus('loading');
+    setLocationSearchError('');
+    setSearchRequest({ query, id: searchSequenceRef.current });
+  };
+  const geocodeMissingPlaces = async () => {
+    const candidates = [
+      ...new Map(
+        [...availableAttractions, ...planner.selectedPlaces].map((place) => [place.id, place]),
+      ).values(),
+    ].filter((place) => !place.location);
+    if (!candidates.length) {
+      setGeocodeMessage('Every discovered place already has map coordinates.');
+      setGeocodeStatus('ready');
+      return;
+    }
+    setGeocodeStatus('loading');
+    setGeocodeMessage('Nominatim requests are spaced out to respect its public service policy.');
+    const found = {};
+    let misses = 0;
+    for (const place of candidates) {
+      try {
+        const result = await geocodeWithNominatim(`${place.name}, ${place.city}`);
+        if (result) found[place.id] = result;
+        else misses += 1;
+      } catch {
+        misses += 1;
+      }
+    }
+    setPlaceLocations((current) => ({ ...current, ...found }));
+    setPlanner((current) => ({
+      ...current,
+      selectedPlaces: current.selectedPlaces.map((place) =>
+        found[place.id] ? { ...place, ...found[place.id] } : place,
+      ),
+    }));
+    setGeocodeStatus(misses ? 'error' : 'ready');
+    setGeocodeMessage(
+      misses
+        ? `Located ${Object.keys(found).length} places; Nominatim could not geocode ${misses}.`
+        : `Located ${Object.keys(found).length} places with Nominatim.`,
+    );
+  };
   const total =
     picked.price * booking.guests + (booking.transfer ? (isIndia ? 1200 : 85) * booking.guests : 0);
   const route = (id) => {
@@ -773,47 +1449,6 @@ function App() {
     );
   };
   const hero = activeTours[slide];
-  const itineraryDays = isIndia
-    ? [
-        [
-          ['08:00', 'Breakfast at the old city market', 'Local walk · 10 min', money(350)],
-          ['10:00', 'Explore Amber Fort', 'Cab · 25 min', money(500)],
-          ['13:00', 'Rajasthani thali lunch', 'Lunch · 1 hr', money(650)],
-          ['16:30', 'Sunset at Hawa Mahal', 'Local walk · 15 min', 'Free'],
-        ],
-        [
-          ['09:00', 'Chai and kachori breakfast', 'Walk · 8 min', money(250)],
-          ['11:00', 'Browse Johari Bazaar', 'Market · 90 min', 'Free'],
-          ['14:00', 'City Palace visit', 'Auto · 15 min', money(700)],
-          ['17:00', 'Jal Mahal at golden hour', 'Cab · 20 min', money(400)],
-        ],
-        [
-          ['09:30', 'Slow morning at a local café', 'Walk · 10 min', money(450)],
-          ['12:00', 'Block printing workshop', 'Car · 20 min', money(1200)],
-          ['15:00', 'Albert Hall Museum', 'Auto · 15 min', money(300)],
-          ['19:00', 'Dinner in the Pink City', 'Dinner · 90 min', money(900)],
-        ],
-      ]
-    : [
-        [
-          ['09:00', 'Coffee & pastry by the port', 'Easy walk · 15 min', money(18)],
-          ['11:00', 'Ferry to the old town', 'Ferry · 35 min', money(24)],
-          ['13:00', 'A table in the shade', 'Lunch · 1 hr 20', money(32)],
-          ['16:30', 'Swim at the tucked-away cove', 'Walk · 12 min', 'Free'],
-        ],
-        [
-          ['09:30', 'Market breakfast', 'Walk · 8 min', money(22)],
-          ['11:00', 'Coastal path to the lookout', 'Walk · 45 min', 'Free'],
-          ['14:00', 'Long lunch with a view', 'Lunch · 90 min', money(38)],
-          ['17:00', 'Golden hour boat ride', 'Boat · 1 hr', money(45)],
-        ],
-        [
-          ['10:00', 'Slow morning & local bakery', 'Walk · 10 min', money(15)],
-          ['12:00', 'Visit a hillside village', 'Bus · 25 min', money(8)],
-          ['15:00', 'Choose your own cove', 'Ferry · 20 min', money(20)],
-          ['19:00', 'Last-night dinner', 'Dinner · 2 hr', money(48)],
-        ],
-      ];
 
   return (
     <>
@@ -1020,6 +1655,7 @@ function App() {
                   </select>
                 </div>
               </div>
+              <p className="trip-data-note">Editorial sample itineraries, prices, ratings and photographs only; these are not verified offers or live availability.</p>
               <div className="chips tour-tabs">
                 {categories.map((c) => (
                   <button
@@ -1255,6 +1891,243 @@ function App() {
                 </button>
               </div>
             )}
+            <section className="destination-discovery" aria-labelledby="discovery-title">
+              <div className="section-heading">
+                <div>
+                  <span className="eyebrow">A FEW GOOD STOPS</span>
+                  <h2 id="discovery-title">
+                    Discover <i>{planner.destination || 'your destination'}.</i>
+                  </h2>
+                  <p className="page-lead">
+                    {planner.interests.length
+                      ? `Picked for your interests: ${planner.interests.join(' · ')}`
+                      : 'Browse a few sample places and add your favourites to your trip.'}
+                  </p>
+                </div>
+                <span className="discovery-count" role="status" aria-live="polite">
+                  {planner.selectedPlaces.length} selected for your trip
+                </span>
+              </div>
+              <form className="discovery-controls" onSubmit={submitLocationSearch}>
+                <label className="search-small">
+                  ⌕{' '}
+                  <input
+                    aria-label="Search OpenStreetMap locations"
+                    value={placeSearch}
+                    onChange={(e) => {
+                      searchSequenceRef.current += 1;
+                      setSearchRequest(null);
+                      setPlaceSearch(e.target.value);
+                      setLocationSearchResults(null);
+                      setLocationSearchStatus('idle');
+                      setLocationSearchError('');
+                      setFocusedPlace(null);
+                    }}
+                    placeholder="City, landmark, restaurant or attraction"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="button blue small"
+                  disabled={locationSearchStatus === 'loading'}
+                >
+                  {locationSearchStatus === 'loading' ? 'Searching…' : 'Search locations'}
+                </button>
+                <label className="discovery-category">
+                  <span>Category</span>
+                  <select
+                    aria-label="Filter attractions by category"
+                    value={placeCategory}
+                    onChange={(e) => setPlaceCategory(e.target.value)}
+                  >
+                    <option>All categories</option>
+                    {attractionCategories.map((category) => (
+                      <option key={category}>{category}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="discovery-category">
+                  <span>Interest</span>
+                  <select
+                    aria-label="Filter places by trip interest"
+                    value={placeInterest}
+                    onChange={(e) => setPlaceInterest(e.target.value)}
+                  >
+                    <option>All interests</option>
+                    {(planner.interests.length ? planner.interests : tripInterests).map((interest) => (
+                      <option key={interest}>{interest}</option>
+                    ))}
+                  </select>
+                </label>
+              </form>
+              {locationSearchStatus === 'loading' && (
+                <p className="discovery-feedback" role="status">Searching OpenStreetMap locations…</p>
+              )}
+              {locationSearchStatus === 'idle' && placeSearch.trim() && (
+                <p className="discovery-feedback" role="status">Press Search locations to look up this place on OpenStreetMap.</p>
+              )}
+              {locationSearchStatus === 'error' && (
+                <p className="discovery-feedback discovery-feedback-error" role="alert">{locationSearchError}</p>
+              )}
+              {locationSearchStatus === 'empty' && (
+                <p className="discovery-feedback" role="status">
+                  {locationSearchError || `No matching location found for “${placeSearch}”. Try a more specific name or nearby city.`}
+                </p>
+              )}
+              <form className="custom-place-form" onSubmit={addCustomPlace}>
+                <div>
+                  <span className="eyebrow">YOUR OWN FIND</span>
+                  <h3>Add a place to <i>My Trip.</i></h3>
+                  <p>We use one Nominatim lookup for its map point. No rating, hours or photo is invented.</p>
+                </div>
+                <label>
+                  Place name
+                  <input
+                    required
+                    value={customPlaceForm.name}
+                    onChange={(event) => setCustomPlaceForm({ ...customPlaceForm, name: event.target.value })}
+                    placeholder="e.g. a museum or cafe"
+                  />
+                </label>
+                <label>
+                  City or area
+                  <input
+                    value={customPlaceForm.city}
+                    onChange={(event) => setCustomPlaceForm({ ...customPlaceForm, city: event.target.value })}
+                    placeholder={planner.destination || 'City or area'}
+                  />
+                </label>
+                <label>
+                  Category
+                  <select
+                    value={customPlaceForm.category}
+                    onChange={(event) => setCustomPlaceForm({ ...customPlaceForm, category: event.target.value })}
+                  >
+                    {['Attraction', 'Food & services', 'Shopping', 'History', 'Nature', 'Leisure', 'Experience'].map((category) => (
+                      <option key={category}>{category}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Visit length estimate (minutes, optional)
+                  <input
+                    type="number"
+                    min="15"
+                    max="420"
+                    step="15"
+                    value={customPlaceForm.durationMinutes}
+                    onChange={(event) => setCustomPlaceForm({ ...customPlaceForm, durationMinutes: event.target.value })}
+                  />
+                </label>
+                <label className="custom-place-description">
+                  Your note (optional)
+                  <input
+                    value={customPlaceForm.description}
+                    onChange={(event) => setCustomPlaceForm({ ...customPlaceForm, description: event.target.value })}
+                  />
+                </label>
+                <button type="submit" className="button teal" disabled={destinationLookupStatus === 'loading'}>
+                  Add place ↗
+                </button>
+                {customPlaceStatus && <p className="trip-data-note" role="status">{customPlaceStatus}</p>}
+              </form>
+              <DiscoveryMap
+                places={filteredAttractions}
+                selectedPlaces={planner.selectedPlaces}
+                destinationLocation={destinationLocation}
+                focusedLocation={focusedPlace?.location}
+                focusVersion={mapFocusKey}
+                onFocusPlace={(location) => {
+                  setFocusedPlace({ location });
+                  setMapFocusKey((value) => value + 1);
+                }}
+                onTogglePlace={toggleDiscoveryPlace}
+                onLocateDestination={locateDestination}
+                destinationStatus={destinationLookupStatus}
+                destinationError={destinationLookupError}
+                onGeocodePlaces={geocodeMissingPlaces}
+                geocodeStatus={geocodeStatus}
+                geocodeMessage={geocodeMessage}
+              />
+              {locationSearchStatus === 'ready' ||
+              (locationSearchStatus === 'idle' && !placeSearch.trim()) ? (
+                filteredAttractions.length ? (
+                <div className="discovery-grid">
+                  {filteredAttractions.map((place) => {
+                    const selected = planner.selectedPlaces.some((item) => isSamePlace(item, place));
+                    return (
+                      <article
+                        key={place.id}
+                        className={`discovery-card${selected ? ' selected' : ''}`}
+                      >
+                        {place.image ? (
+                          <Photo name={place.image} alt={place.name} />
+                        ) : (
+                          <div className="discovery-place-card-art" aria-hidden="true">
+                            <span>⌖</span>
+                            <b>{place.category}</b>
+                          </div>
+                        )}
+                        <div className="discovery-card-copy">
+                          <div className="discovery-card-meta">
+                            <span>{place.category}</span>
+                            {place.duration && <span>◷ {place.duration}</span>}
+                          </div>
+                          <h3>{place.name}</h3>
+                          <p className="discovery-address">{place.address || place.city}</p>
+                          {place.rating !== null && place.rating !== undefined && (
+                            <p className="discovery-rating">
+                              ★ {place.rating.toFixed(1)}
+                              {place.userRatingCount
+                                ? ` · ${place.userRatingCount.toLocaleString()} ratings`
+                                : ''}
+                            </p>
+                          )}
+                          {place.description && <p>{place.description}</p>}
+                          {place.source === 'sample' && (
+                            <small className="sample-data-note">Illustrative sample listing · verify details independently</small>
+                          )}
+                          <label className="discovery-include">
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => toggleDiscoveryPlace(place)}
+                            />
+                            <span>Include in My Trip</span>
+                          </label>
+                          <button
+                            type="button"
+                            className="discovery-card-focus"
+                            onClick={() => selectDiscoveryPlace(place)}
+                          >
+                            Show selected place on map ↗
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty discovery-empty">
+                  <h3>{locationSearchStatus === 'ready' ? 'No locations match this category.' : 'No sample places match those filters.'}</h3>
+                  <p>{locationSearchStatus === 'ready' ? 'Try another category or search.' : 'Search OpenStreetMap for a city, landmark or local place.'}</p>
+                  <button
+                    type="button"
+                    className="button blue"
+                    onClick={() => {
+                      setPlaceSearch('');
+                      setPlaceCategory('All categories');
+                      setLocationSearchResults(null);
+                      setLocationSearchStatus('idle');
+                      setLocationSearchError('');
+                    }}
+                  >
+                    Clear search and filters
+                  </button>
+                </div>
+                )
+              ) : null}
+            </section>
           </section>
         )}
         {page === 'destination-detail' && (
@@ -1387,6 +2260,7 @@ function App() {
             <h1 className="page-title">
               Stay for the <i>feeling.</i>
             </h1>
+            <p className="trip-data-note">Illustrative stay listings, nightly prices, ratings and photographs only. Availability and booking are not connected.</p>
             <form className="stay-search" onSubmit={handleStaySearch}>
               <label>
                 <small>WHERE</small>
@@ -1675,7 +2549,21 @@ function App() {
                         type="button"
                         className="experience-add"
                         onClick={() => {
-                          setPlanner((old) => ({ ...old, interest: e[0] }));
+                          const interest =
+                            e[0] === 'Local Food'
+                              ? 'Food'
+                              : e[0] === 'Markets & Shopping'
+                                ? 'Shopping'
+                                : e[0] === 'Cultural' || e[0] === 'Events & Festivals'
+                                  ? 'Culture'
+                                  : e[0] === 'Hidden Gems'
+                                    ? 'Nature'
+                                    : e[0];
+                          updatePlanner({
+                            interests: planner.interests.includes(interest)
+                              ? planner.interests
+                              : [...planner.interests, interest],
+                          });
                           setTripSaved(false);
                           route('planner');
                         }}
@@ -1686,9 +2574,93 @@ function App() {
                   </article>
                 ))}
             </div>
+            <section className="events-planner" aria-labelledby="events-title">
+              <div className="section-heading">
+                <div>
+                  <span className="eyebrow">YOUR TRAVEL DATES</span>
+                  <h2 id="events-title">Events & <i>local experiences.</i></h2>
+                  <p className="page-lead">
+                    No verified free event feed is connected. Add events from organisers you have checked.
+                  </p>
+                </div>
+              </div>
+              <form className="event-form" onSubmit={addLocalEvent}>
+                <label>
+                  Event name
+                  <input value={eventForm.name} onChange={(event) => setEventForm({ ...eventForm, name: event.target.value })} required />
+                </label>
+                <label>
+                  Date
+                  <input type="date" value={eventForm.date} onChange={(event) => setEventForm({ ...eventForm, date: event.target.value })} required />
+                </label>
+                <label>
+                  Location
+                  <input value={eventForm.location} onChange={(event) => setEventForm({ ...eventForm, location: event.target.value })} required />
+                </label>
+                <label>
+                  Description
+                  <input value={eventForm.description} onChange={(event) => setEventForm({ ...eventForm, description: event.target.value })} required />
+                </label>
+                <label>
+                  Verified organiser link (optional)
+                  <input type="url" placeholder="https://" value={eventForm.url} onChange={(event) => setEventForm({ ...eventForm, url: event.target.value })} />
+                </label>
+                <button type="submit" className="button blue">Save event</button>
+                {eventError && <p className="planner-error" role="alert">{eventError}</p>}
+              </form>
+              {planner.localEvents.length ? (
+                <div className="local-event-list">
+                  {planner.localEvents
+                    .slice()
+                    .sort((first, second) => first.date.localeCompare(second.date))
+                    .map((item) => (
+                      <article key={item.id}>
+                        <span className="eyebrow">
+                          USER ADDED · {!planner.date || !planner.returnDate ? 'TRIP DATES NOT SET' : tripEvents.includes(item) ? 'ON TRIP DATES' : 'OUTSIDE TRIP DATES'} · VERIFY DETAILS
+                        </span>
+                        <h3>{item.name}</h3>
+                        <p>{item.date} · {item.location}</p>
+                        <p>{item.description}</p>
+                        {item.url && <a href={item.url} target="_blank" rel="noreferrer">Organiser information ↗</a>}
+                        <button
+                          type="button"
+                          className="button white small"
+                          onClick={() => updatePlanner({ localEvents: planner.localEvents.filter((savedEvent) => savedEvent.id !== item.id) })}
+                        >
+                          Remove event
+                        </button>
+                      </article>
+                    ))}
+                </div>
+              ) : (
+                <p className="trip-data-note">No events saved for this trip yet. Enter an event only after verifying it with its organiser.</p>
+              )}
+              {eventsOutsideTrip > 0 && (
+                <p className="trip-data-note" role="status">
+                  {eventsOutsideTrip} saved event{eventsOutsideTrip === 1 ? ' is' : 's are'} outside the current trip dates or dates are not set; {tripEvents.length} fall within them.
+                </p>
+              )}
+            </section>
           </section>
         )}
-        {page === 'brochure' && <TravelBrochure isIndia={isIndia} money={money} />}
+        {page === 'brochure' && (
+          <Suspense fallback={<p className="section wrap trip-data-note" role="status">Preparing your travel brochure…</p>}>
+            <TravelBrochure
+              isIndia={isIndia}
+              money={money}
+              planner={planner}
+              itinerary={itinerary}
+              budget={budgetSummary}
+              availablePlaces={brochurePlaces}
+              events={tripEvents}
+              destinationLocation={destinationLocation}
+              onTogglePlace={toggleDiscoveryPlace}
+              onMovePlace={moveTripPlace}
+              onAddPlace={selectDiscoveryPlace}
+              onUpdatePlanner={setPlanner}
+            />
+          </Suspense>
+        )}
         {page === 'planner' && (
           <section className="section wrap page-section planner-page">
             <div className="planner-intro">
@@ -1697,13 +2669,21 @@ function App() {
                 Make room for <i>the good stuff.</i>
               </h1>
               <p className="page-lead">
-                Shape a trip around your dates, pace and budget. This local preview uses sample
-                itinerary content; live planning services are not connected.
+                Your trip details, selected places and day plan stay together on this device.
               </p>
               <form
                 className="planner-form"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (planner.returnDate < planner.date) {
+                    setTripError('Return date must be on or after your departure date.');
+                    return;
+                  }
+                  if (planner.interests.length === 0) {
+                    setTripError('Choose at least one travel interest to shape your trip.');
+                    return;
+                  }
+                  setTripError('');
                   setTripSaved(true);
                 }}
               >
@@ -1712,7 +2692,7 @@ function App() {
                   <input
                     required
                     value={planner.start}
-                    onChange={(e) => setPlanner({ ...planner, start: e.target.value })}
+                    onChange={(e) => updatePlanner({ start: e.target.value })}
                   />
                 </label>
                 <label>
@@ -1720,7 +2700,7 @@ function App() {
                   <input
                     required
                     value={planner.destination}
-                    onChange={(e) => setPlanner({ ...planner, destination: e.target.value })}
+                    onChange={(e) => updatePlanner({ destination: e.target.value })}
                   />
                 </label>
                 <label>
@@ -1730,7 +2710,7 @@ function App() {
                     type="date"
                     min={today}
                     value={planner.date}
-                    onChange={(e) => setPlanner({ ...planner, date: e.target.value })}
+                    onChange={(e) => updatePlanner({ date: e.target.value })}
                   />
                 </label>
                 <label>
@@ -1740,27 +2720,32 @@ function App() {
                     type="date"
                     min={planner.date || today}
                     value={planner.returnDate}
-                    onChange={(e) => setPlanner({ ...planner, returnDate: e.target.value })}
+                    onChange={(e) => updatePlanner({ returnDate: e.target.value })}
                   />
                 </label>
                 <label>
                   Arrival time
-                  <input type="time" defaultValue="10:30" />
+                  <input
+                    type="time"
+                    value={planner.arrivalTime}
+                    onChange={(e) => updatePlanner({ arrivalTime: e.target.value })}
+                  />
                 </label>
                 <label>
                   Departure time
-                  <input type="time" defaultValue="18:00" />
+                  <input
+                    type="time"
+                    value={planner.departureTime}
+                    onChange={(e) => updatePlanner({ departureTime: e.target.value })}
+                  />
                 </label>
                 <label>
                   Transport
                   <select
                     value={planner.transport}
-                    onChange={(e) => setPlanner({ ...planner, transport: e.target.value })}
+                    onChange={(e) => updatePlanner({ transport: e.target.value })}
                   >
-                    {(isIndia
-                      ? ['Train', 'Car', 'Flight', 'Bus']
-                      : ['Ferry', 'Train', 'Car', 'Flight']
-                    ).map((x) => (
+                    {['Train', 'Flight', 'Bus', 'Car', 'Other'].map((x) => (
                       <option key={x}>{x}</option>
                     ))}
                   </select>
@@ -1771,74 +2756,72 @@ function App() {
                     <button
                       type="button"
                       aria-label="Decrease travellers"
-                      disabled={guestCount <= 1}
-                      onClick={() => setGuestCount(Math.max(1, guestCount - 1))}
+                      disabled={planner.travellers <= 1}
+                      onClick={() => updatePlanner({ travellers: Math.max(1, planner.travellers - 1) })}
                     >
                       −
                     </button>
                     <b className="nums" aria-live="polite">
-                      {guestCount}
+                      {planner.travellers}
                     </b>
                     <button
                       type="button"
                       aria-label="Increase travellers"
-                      disabled={guestCount >= 12}
-                      onClick={() => setGuestCount(Math.min(12, guestCount + 1))}
+                      disabled={planner.travellers >= 12}
+                      onClick={() => updatePlanner({ travellers: Math.min(12, planner.travellers + 1) })}
                     >
                       +
                     </button>
                   </div>
                 </label>
                 <label>
-                  Budget per person ({isIndia ? '₹' : '$'})
+                  Total trip budget ({isIndia ? 'INR' : 'USD'})
                   <input
                     type="number"
                     min="1"
                     step="1"
                     required
                     value={planner.budget}
-                    onChange={(e) => setPlanner({ ...planner, budget: e.target.value })}
+                    onChange={(e) => updatePlanner({ budget: e.target.value })}
                   />
                 </label>
-                <label className="span-two">
-                  What are you into?
-                  <select
-                    value={planner.interest}
-                    onChange={(e) => setPlanner({ ...planner, interest: e.target.value })}
-                  >
-                    {(isIndia
-                      ? [
-                          'Cultural',
-                          'Local Food',
-                          'Adventure',
-                          'Markets & Shopping',
-                          'Events & Festivals',
-                          'Hidden Gems',
-                        ]
-                      : [
-                          'Sea, local food & slow mornings',
-                          'Culture & architecture',
-                          'Hiking & nature',
-                          'A little of everything',
-                          'Local Food',
-                          'Adventure',
-                          'Cultural',
-                          'Markets & Shopping',
-                          'Events & Festivals',
-                          'Hidden Gems',
-                        ]
-                    ).map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
-                  </select>
-                </label>
+                <fieldset className="planner-interests span-two">
+                  <legend>Travel interests <small>Choose any that appeal</small></legend>
+                  <div className="chips">
+                    {tripInterests.map((interest) => {
+                      const selected = planner.interests.includes(interest);
+                      return (
+                        <button
+                          type="button"
+                          key={interest}
+                          className={selected ? 'chip active' : 'chip'}
+                          aria-pressed={selected}
+                          onClick={() =>
+                            updatePlanner({
+                              interests: selected
+                                ? planner.interests.filter((item) => item !== interest)
+                                : [...planner.interests, interest],
+                            })
+                          }
+                        >
+                          {interest}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+                {tripError && (
+                  <p className="planner-error span-two" role="alert">
+                    {tripError}
+                  </p>
+                )}
                 <button type="submit" className="button blue span-two">
-                  Build my trip plan ↗
+                  Generate My Trip ↗
                 </button>
                 {tripSaved && (
                   <p className="success span-two" role="status">
-                    Your {planner.destination} sample outline is ready below. No live itinerary has
-                    been generated.
+                    Your {planner.destination} trip is saved on this device. The schedule below uses
+                    selected places and clearly marked planning estimates.
                   </p>
                 )}
               </form>
@@ -1847,56 +2830,141 @@ function App() {
               <div className="itinerary-head">
                 <div>
                   <span className="eyebrow">
-                    YOUR {planner.destination.toUpperCase()} SAMPLE OUTLINE
+                    YOUR {planner.destination.toUpperCase()} PLAN
                   </span>
                   <h2>
-                    Easy days, <i>well spent.</i>
+                    Days with <i>room to wander.</i>
                   </h2>
                 </div>
                 <span className="budget-pill">
-                  Est. <b className="nums">{money(Number(planner.budget) || 0)}</b> / person
+                  Total budget <b className="nums">{money(budgetSummary.budget)}</b>
                 </span>
               </div>
-              <div className="chips">
-                {[1, 2, 3].map((n) => (
-                  <button
-                    type="button"
-                    key={n}
-                    className={day === n ? 'chip active' : 'chip'}
-                    aria-pressed={day === n}
-                    onClick={() => setDay(n)}
-                  >
-                    Day {n}
-                  </button>
-                ))}
-              </div>
-              <div className="timeline">
-                {itineraryDays[day - 1].map((x) => (
-                  <div className="time-row" key={x[0]}>
-                    <time className="nums">{x[0]}</time>
-                    <div>
-                      <b>{x[1]}</b>
-                      <small>{x[2]}</small>
+              <p className="trip-data-note">
+                Times use your arrival/departure window. No opening hours or travel times are
+                assumed unless map data provides them. Unknown visit lengths use a labelled
+                90-minute planning slot.
+              </p>
+              {itinerary.days.map((tripDay) => (
+                <section className="itinerary-day" key={tripDay.date || tripDay.index}>
+                  <header>
+                    <span className="eyebrow">DAY {String(tripDay.index).padStart(2, '0')}</span>
+                    <b>{tripDay.date || 'Set trip dates to label this day'}</b>
+                  </header>
+                  {tripDay.items.length ? (
+                    <div className="timeline">
+                      {tripDay.items.map((place, index) => (
+                        <article className="time-row itinerary-place" key={place.id}>
+                          <time className="nums">
+                            {formatTripTime(place.startMinutes)}
+                            <small>to {formatTripTime(place.endMinutes)}</small>
+                          </time>
+                          <div>
+                            <b>{place.name}</b>
+                            <small>{place.category} · {place.address || place.city || 'Location unavailable'}</small>
+                            <small>
+                              {place.estimatedDuration ? 'Planning estimate · ' : ''}
+                              {place.durationMinutes} min
+                              {place.transferBufferMinutes ? ' · 30-min planning transfer buffer' : ''}
+                            </small>
+                            <small>{place.openingStatus}</small>
+                          </div>
+                          <div className="itinerary-place-actions">
+                            <button type="button" aria-label={`Move ${place.name} earlier`} disabled={index === 0} onClick={() => moveTripPlace(place.id, -1)}>↑</button>
+                            <button type="button" aria-label={`Move ${place.name} later`} disabled={index === tripDay.items.length - 1} onClick={() => moveTripPlace(place.id, 1)}>↓</button>
+                            <button type="button" aria-label={`Remove ${place.name} from trip`} onClick={() => toggleDiscoveryPlace(place)}>×</button>
+                          </div>
+                        </article>
+                      ))}
                     </div>
-                    <b className="nums">{x[3]}</b>
+                  ) : (
+                    <p className="trip-data-note">No selected visits fit this day yet.</p>
+                  )}
+                </section>
+              ))}
+              {itinerary.unscheduled.length > 0 && (
+                <p className="planner-error" role="status">
+                  Not scheduled within these dates: {itinerary.unscheduled.map(({ place }) => place.name).join(', ')}.
+                  Add time or dates to make room.
+                </p>
+              )}
+              {budgetSummary.total === 0 ? (
+                <p className="trip-data-note">No costs are entered yet, so the itinerary cannot be optimised against a price target.</p>
+              ) : budgetSummary.remaining < 0 ? (
+                <p className="planner-error" role="status">
+                  Entered trip estimates are {money(Math.abs(budgetSummary.remaining))} over budget. Adjust estimates or trip details; prices are not verified.
+                </p>
+              ) : (
+                <p className="trip-data-note">Itinerary costs use only your entered estimates; no unverified place prices are assumed.</p>
+              )}
+              {planner.selectedPlaces.length === 0 && (
+                <p className="trip-data-note">
+                  Search places on the Destinations page and select “Include in My Trip” to build
+                  this schedule.
+                </p>
+              )}
+              <section className="budget-planner" aria-labelledby="budget-title">
+                <div className="section-heading">
+                  <div>
+                    <span className="eyebrow">ESTIMATES YOU CONTROL</span>
+                    <h2 id="budget-title">A budget with <i>breathing room.</i></h2>
                   </div>
-                ))}
-              </div>
-              <div className="mini-route">
-                <svg viewBox="0 0 400 120" role="img" aria-label="Illustrative sample route map">
-                  <path
-                    d="M25 85 C95 10 135 110 210 55 S320 15 375 75"
-                    fill="none"
-                    stroke="#3867D6"
-                    strokeWidth="4"
-                    strokeDasharray="8 7"
-                  />
-                  <circle cx="25" cy="85" r="8" />
-                  <circle cx="210" cy="55" r="8" />
-                  <circle cx="375" cy="75" r="8" />
-                </svg>
-                <span>Sample daily route · {planner.transport} + local walks</span>
-              </div>
+                  <span className="budget-pill">
+                    {budgetSummary.remaining >= 0 ? 'Remaining' : 'Over budget'}{' '}
+                    <b>{money(Math.abs(budgetSummary.remaining))}</b>
+                  </span>
+                </div>
+                <div className="budget-estimate-grid">
+                  {budgetSummary.expenses.map(({ category, amount }) => (
+                    <label key={category}>
+                      {category}
+                      <input
+                        aria-label={`${category} estimated expense`}
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={category === 'Activities' ? (amount || '') : (planner.expenses?.[category] ?? '')}
+                        placeholder={category === 'Activities' ? 'Add per-place estimates below' : 'Not estimated'}
+                        disabled={category === 'Activities'}
+                        onChange={(event) =>
+                          updatePlanner({
+                            expenses: { ...planner.expenses, [category]: event.target.value },
+                          })
+                        }
+                      />
+                      <small>{category === 'Activities' ? 'Calculated from selected-place estimates' : 'Estimate · not a confirmed price'}</small>
+                    </label>
+                  ))}
+                </div>
+                {planner.selectedPlaces.length > 0 && (
+                  <div className="place-budget-estimates">
+                    <h3>Activity estimates by selected place</h3>
+                    <p className="trip-data-note">Enter amounts only when you have a reasonable estimate. Removing a place removes its estimate from the total.</p>
+                    {planner.selectedPlaces.map((place) => (
+                      <label key={place.id}>
+                        <span>{place.name}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          aria-label={`${place.name} estimated activity expense`}
+                          value={planner.placeExpenses?.[place.id] ?? ''}
+                          placeholder="Not estimated"
+                          onChange={(event) =>
+                            updatePlanner({
+                              placeExpenses: { ...planner.placeExpenses, [place.id]: event.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <p className="total-line">
+                  Estimated total <b>{money(budgetSummary.total)}</b> ·{' '}
+                  {money(budgetSummary.perTraveller)} per traveller ({planner.travellers})
+                </p>
+              </section>
             </div>
           </section>
         )}
@@ -1930,7 +2998,7 @@ function App() {
               />
               <span className="hero-shade trip-shade" />
               <div key={tripStory.city} className="trip-overlay trip-copy-enter">
-                <span className="eyebrow light">DESTINATION SPOTLIGHT · {tripStory.country}</span>
+                <span className="eyebrow light">EDITORIAL INSPIRATION · SAMPLE STORY</span>
                 <h2>
                   {tripStory.city} <i>{tripStory.region}</i>
                 </h2>
@@ -1939,12 +3007,7 @@ function App() {
                   <br />
                   <span>{tripStory.route}</span>
                 </p>
-                <button
-                  className="button white"
-                  onClick={() => (setCopyNotice(''), setModal('share'))}
-                >
-                  Share trip ↗
-                </button>
+                <small>This inspiration story is not part of your saved trip.</small>
               </div>
               <nav className="trip-controls" aria-label="Trip photos">
                 <button
@@ -1980,109 +3043,76 @@ function App() {
             </div>
             <div className="trip-dashboard">
               <section className="trip-panel">
-                <span className="eyebrow">A LITTLE PREVIEW</span>
+                <span className="eyebrow">YOUR SAVED ITINERARY</span>
                 <h2>Your days at a glance</h2>
-                {(isIndia
-                  ? ['Day 1 · Arrive in Kochi', 'Day 2 · Alappuzha backwaters', 'Day 3 · Kumarakom']
-                  : [
-                      'Day 1 · Arrive in Paros',
-                      'Day 2 · Naoussa & the north coast',
-                      'Day 3 · Ferry to Naxos',
-                    ]
-                ).map((x, i) => (
-                  <div className="snapshot" key={x}>
-                    <b className="nums">0{i + 1}</b>
+                {itinerary.days.map((tripDay) => (
+                  <div className="snapshot" key={tripDay.date || tripDay.index}>
+                    <b className="nums">{String(tripDay.index).padStart(2, '0')}</b>
                     <span>
-                      {x}
-                      <small>
-                        {
-                          [
-                            'Check in · waterfront wander',
-                            'Swim, stroll, seaside dinner',
-                            'Harbour lunch · sunset arrival',
-                          ][i]
-                        }
-                      </small>
+                      {tripDay.date || `Day ${tripDay.index}`}
+                      <small>{tripDay.items.map((place) => place.name).join(' · ') || 'No visits scheduled'}</small>
                     </span>
                     ↗
                   </div>
                 ))}
+                <button className="button white small" onClick={() => route('planner')}>Edit itinerary</button>
               </section>
               <section className="trip-panel">
-                <span className="eyebrow">THE SPENDY BITS</span>
+                <span className="eyebrow">YOUR ENTERED ESTIMATES</span>
                 <h2>Budget snapshot</h2>
                 <div className="budget-bar">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
+                  {budgetSummary.expenses.slice(0, 4).map(({ category, amount }) => (
+                    <i
+                      key={category}
+                      title={`${category}: ${money(amount)}`}
+                      style={{ flex: Math.max(amount, 1) }}
+                    />
+                  ))}
                 </div>
                 <div className="budget-legend">
-                  <span>
-                    Stays <b>{money(isIndia ? 42000 : 1240)}</b>
-                  </span>
-                  <span>
-                    Getting around <b>{money(isIndia ? 13000 : 380)}</b>
-                  </span>
-                  <span>
-                    Experiences <b>{money(isIndia ? 18000 : 510)}</b>
-                  </span>
-                  <span>
-                    Food & extras <b>{money(isIndia ? 16000 : 470)}</b>
-                  </span>
+                  {budgetSummary.expenses.map(({ category, amount }) => (
+                    <span key={category}>{category} <b>{amount ? money(amount) : 'Not entered'}</b></span>
+                  ))}
                 </div>
                 <p className="total-line">
-                  Estimated total <b className="nums">{money(isIndia ? 89000 : 2600)}</b>
+                  Estimated total <b className="nums">{money(budgetSummary.total)}</b> ·{' '}
+                  {budgetSummary.remaining >= 0 ? money(budgetSummary.remaining) : `${money(Math.abs(budgetSummary.remaining))} over budget`} remaining
                 </p>
+                <button className="button white small" onClick={() => route('planner')}>Edit budget</button>
               </section>
               <section className="trip-panel">
-                <span className="eyebrow">READY WHEN YOU ARE</span>
-                <h2>Passes & notes</h2>
+                <span className="eyebrow">TRIP DETAILS</span>
+                <h2>{planner.destination || 'Destination not set'}</h2>
                 <div className="doc-item">
-                  ✈{' '}
-                  <span>
-                    {isIndia ? 'Train' : 'Ferry'} tickets<small>Sample trip document</small>
-                  </span>
-                  <b>Demo</b>
+                  <span>{planner.start || 'Starting point not set'} → {planner.destination || 'Destination not set'}<small>{planner.transport} · {planner.travellers} traveller{planner.travellers === 1 ? '' : 's'}</small></span>
                 </div>
                 <div className="doc-item">
-                  ⌂{' '}
-                  <span>
-                    Stay details
-                    <small>{isIndia ? 'Alappuzha · 3 nights' : 'Paros · 3 nights'}</small>
-                  </span>
-                  <b>Demo</b>
+                  <span>{planner.date || 'Start date not set'}{planner.returnDate ? ` – ${planner.returnDate}` : ''}<small>{planner.arrivalTime} arrival · {planner.departureTime} departure</small></span>
                 </div>
-                <div className="doc-item">
-                  ✎{' '}
-                  <span>
-                    Group notes<small>Local preview · not shared</small>
-                  </span>
-                  <b>Demo</b>
-                </div>
+                <button className="button white small" onClick={() => route('planner')}>Edit trip details</button>
               </section>
               <section className="trip-panel">
-                <span className="eyebrow">YOUR CREW</span>
-                <h2>Plan it together</h2>
-                <p className="page-lead">
-                  Share the outline so everyone can add a favourite stop. Collaboration is shown as
-                  a local demo.
-                </p>
-                <button
-                  className="button blue"
-                  onClick={() => (setCopyNotice(''), setModal('share'))}
-                >
-                  Invite your people ↗
-                </button>
+                <span className="eyebrow">TRIP COMPANION</span>
+                <h2>Ask from your <i>own trip context.</i></h2>
+                <p className="page-lead">Offline answers use only your saved places, schedule and estimates.</p>
+                <a className="button blue" href="#brochure">Open your travel brochure ↗</a>
               </section>
             </div>
+            <TripCompanion
+              planner={planner}
+              itinerary={itinerary}
+              budget={budgetSummary}
+              availablePlaces={brochurePlaces}
+              onAddPlace={selectDiscoveryPlace}
+              money={money}
+            />
             <div className="whatif-card">
               <div>
                 <span className="eyebrow">PLANS CHANGE. THAT IS PART OF IT.</span>
                 <h2>
                   What if the day <i>takes a turn?</i>
                 </h2>
-                <p>Try a scenario and see a sample schedule adjustment.</p>
+                <p>Preview a change against your saved itinerary before deciding whether to apply it.</p>
               </div>
               <button className="button blue" onClick={() => route('whatif')}>
                 Open trip simulator ↗
@@ -2097,77 +3127,85 @@ function App() {
               What if <i>something changes?</i>
             </h1>
             <p className="page-lead">
-              Explore a sample adjustment. No live weather or transport data is connected.
+              Explore a deterministic alternative using your saved places and trip times. The current plan stays untouched until you confirm.
             </p>
-            <div className="chips scenario-chips">
-              {['Train Delayed', 'Rain Forecast', 'Skip a Stop', 'Add a Place'].map((s) => (
-                <button
-                  className={scenario === s ? 'chip active' : 'chip'}
-                  key={s}
-                  onClick={() => setScenario(s)}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
+            <form className="whatif-form" onSubmit={previewWhatIf}>
+              <label>
+                Simulate
+                <select value={scenario} onChange={(event) => { setScenario(event.target.value); setWhatIfPlaceId(''); setWhatIfPreview(null); }}>
+                  {['Arrive late', 'Skip a destination', 'Add a destination', 'Rain plan', 'Change travel date'].map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              {scenario === 'Arrive late' && (
+                <label>
+                  Arrival delay (minutes)
+                  <input type="number" min="15" max="720" step="15" value={whatIfDelay} onChange={(event) => setWhatIfDelay(Number(event.target.value))} />
+                </label>
+              )}
+              {scenario === 'Skip a destination' && (
+                <label>
+                  Selected place
+                  <select value={whatIfPlaceId || planner.selectedPlaces[0]?.id || ''} onChange={(event) => setWhatIfPlaceId(event.target.value)}>
+                    <option value="">Choose a selected place</option>
+                    {planner.selectedPlaces.map((place) => <option value={place.id} key={place.id}>{place.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {scenario === 'Add a destination' && (
+                <label>
+                  Available place
+                  <select value={whatIfPlaceId} onChange={(event) => setWhatIfPlaceId(event.target.value)}>
+                    <option value="">Choose an available place</option>
+                    {brochurePlaces.filter((place) => !planner.selectedPlaces.some((selected) => isSamePlace(selected, place))).map((place) => <option value={place.id} key={place.id}>{place.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {scenario === 'Change travel date' && (
+                <label>
+                  Move both dates by days
+                  <input type="number" min="1" max="30" value={whatIfDateShift} onChange={(event) => setWhatIfDateShift(Number(event.target.value))} />
+                </label>
+              )}
+              {scenario === 'Rain plan' && <p className="trip-data-note">Weather is not connected. This scenario only removes places explicitly named as outdoors/nature; confirm local conditions independently.</p>}
+              <button type="submit" className="button blue">Preview change ↗</button>
+            </form>
+            {tripError && <p className="planner-error" role="alert">{tripError}</p>}
             <div className="diff-grid">
               <section>
-                <span className="eyebrow">BEFORE</span>
-                <h2>Original day</h2>
-                <div className="time-row">
-                  <time className="nums">09:00</time>
-                  <b>Train to the coast</b>
-                  <b>On time</b>
-                </div>
-                <div className="time-row">
-                  <time className="nums">11:00</time>
-                  <b>Harbour walk</b>
-                  <b>90 min</b>
-                </div>
-                <div className="time-row">
-                  <time className="nums">13:00</time>
-                  <b>Lunch by the water</b>
-                  <b>{money(32)}</b>
-                </div>
+                <span className="eyebrow">CURRENT · SAVED TRIP</span>
+                <h2>{planner.destination || 'Destination not set'}</h2>
+                {itinerary.days.map((tripDay) => (
+                  <article className="whatif-day" key={tripDay.date || tripDay.index}>
+                    <b>Day {tripDay.index} · {tripDay.date || 'Date not set'}</b>
+                    {tripDay.items.map((place) => <div className="time-row" key={place.id}><time>{formatTripTime(place.startMinutes)}</time><b>{place.name}</b><small>{place.durationMinutes} min{place.estimatedDuration ? ' planning estimate' : ''}</small></div>)}
+                  </article>
+                ))}
+                {!planner.selectedPlaces.length && <p className="trip-data-note">Add selected places to preview itinerary changes.</p>}
               </section>
               <section className="simulated">
-                <span className="eyebrow">SIMULATED · {scenario.toUpperCase()}</span>
-                <h2>A softer plan</h2>
-                {(scenario === 'Train Delayed'
-                  ? [
-                      ['10:00', 'Later train · coffee nearby', '+60 min'],
-                      ['12:00', 'Harbour walk, shortened', '60 min'],
-                      ['13:30', 'Lunch reservation moved', 'No extra fee'],
-                    ]
-                  : scenario === 'Rain Forecast'
-                    ? [
-                        ['09:30', 'Covered market visit', 'Indoors'],
-                        ['11:30', 'Gallery & little bookshop', 'Dry route'],
-                        ['13:30', 'Cosy lunch spot', money(32)],
-                      ]
-                    : scenario === 'Skip a Stop'
-                      ? [
-                          ['09:00', 'Head straight to the coast', 'Earlier ferry'],
-                          ['11:00', 'Extra cove time', '+90 min'],
-                          ['13:00', 'Lunch by the water', money(32)],
-                        ]
-                      : [
-                          ['09:00', 'Train to the coast', 'On time'],
-                          ['11:00', 'Add the lighthouse lookout', '+45 min'],
-                          ['13:30', 'Lunch by the water', money(32)],
-                        ]
-                ).map((r) => (
-                  <div className="time-row" key={r[0]}>
-                    <time className="nums">{r[0]}</time>
-                    <b>{r[1]}</b>
-                    <b>{r[2]}</b>
-                  </div>
-                ))}
+                <span className="eyebrow">PROPOSED · NOT APPLIED</span>
+                <h2>{whatIfPreview ? whatIfPreview.scenario : 'Your preview will appear here'}</h2>
+                {whatIfPreview ? (
+                  <>
+                    <ul>{whatIfPreview.changes.map((change) => <li key={change}>{change}</li>)}</ul>
+                    {whatIfPreview.affected.length > 0 && <p>Affected: {whatIfPreview.affected.map((place) => place.name).join(', ')}</p>}
+                    {whatIfPreview.itinerary.days.map((tripDay) => (
+                      <article className="whatif-day" key={tripDay.date || tripDay.index}>
+                        <b>Day {tripDay.index} · {tripDay.date || 'Date not set'}</b>
+                        {tripDay.items.map((place) => <div className="time-row" key={place.id}><time>{formatTripTime(place.startMinutes)}</time><b>{place.name}</b><small>{place.durationMinutes} min{place.estimatedDuration ? ' planning estimate' : ''}</small></div>)}
+                      </article>
+                    ))}
+                    {whatIfPreview.itinerary.unscheduled.length > 0 && <p>Needs more time: {whatIfPreview.itinerary.unscheduled.map(({ place }) => place.name).join(', ')}.</p>}
+                  </>
+                ) : <p className="trip-data-note">Choose a scenario and preview it. No original trip data changes until you confirm.</p>}
               </section>
             </div>
-            <button className="button blue" onClick={() => route('planner')}>
-              Use this as a starting point ↗
-            </button>
+            {whatIfPreview && (
+              <div className="whatif-actions">
+                <button type="button" className="button white" onClick={() => setWhatIfPreview(null)}>Discard preview</button>
+                <button type="button" className="button blue" onClick={confirmWhatIf}>Confirm and update My Trip</button>
+              </div>
+            )}
           </section>
         )}
         {![
