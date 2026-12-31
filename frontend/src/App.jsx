@@ -536,6 +536,56 @@ const tripInterests = [
   'Beaches',
   'Photography',
 ];
+const travelTips = [
+  {
+    category: 'Local transport',
+    icon: '↗',
+    forDestination: (destination) =>
+      `If you plan to use public transport in ${destination}, check the official operator’s current routes and fares; compare any pass with the rides you expect to take.`,
+    general:
+      'Check whether your destination offers a public-transport pass, then compare its price with the rides you plan to take.',
+  },
+  {
+    category: 'Best time to go',
+    icon: '◷',
+    forDestination: (destination) =>
+      `For outdoor plans in ${destination}, check the local forecast and seasonal daylight close to your dates.`,
+    general:
+      'Check the local forecast and seasonal daylight close to your dates before locking in outdoor plans.',
+  },
+  {
+    category: 'Local customs',
+    icon: '✦',
+    forDestination: (destination) =>
+      `Before visiting cultural or religious sites in ${destination}, check each venue’s guidance on dress and etiquette.`,
+    general:
+      'Before visiting cultural or religious sites, check each venue’s guidance on dress and etiquette.',
+  },
+  {
+    category: 'What to carry',
+    icon: '⌑',
+    forDestination: (destination) =>
+      `Pack comfortable shoes and a light layer for ${destination}; check the forecast and planned terrain before you go.`,
+    general:
+      'Comfortable shoes and a light layer are useful basics; check the forecast and planned terrain before you pack.',
+  },
+  {
+    category: 'Safety awareness',
+    icon: '＋',
+    forDestination: (destination) =>
+      `Check your government’s current travel advice for ${destination} and save local emergency numbers before departure.`,
+    general:
+      'Check your government’s current travel advice and save local emergency numbers before departure.',
+  },
+  {
+    category: 'Save a little',
+    icon: '◈',
+    forDestination: (destination) =>
+      `For ${destination}, check whether official attraction passes are available and compare their price with the sights you plan to visit.`,
+    general:
+      'Check whether official attraction passes are available, then compare their price with the sights you plan to visit.',
+  },
+];
 const getDefaultPlanner = () => ({
   start: localStorage.getItem('travora-region') === 'india' ? 'Delhi' : 'Athens',
   destination: localStorage.getItem('travora-region') === 'india' ? 'Jaipur' : 'Paros',
@@ -794,6 +844,7 @@ function App() {
   const budgetOptions = isIndia ? [12000, 25000, 40000] : [1200, 1600, 2000];
   const budgetIsPreset = [isIndia ? 50000 : 2500, ...budgetOptions].includes(budget);
   const [planner, setPlanner] = useState(getStoredPlanner);
+  const [travelTipIndex, setTravelTipIndex] = useState(0);
   const searchSequenceRef = useRef(0);
   const [placeLocations, setPlaceLocations] = useState({});
   const [savedDestinationLocation, setDestinationLocation] = useState(() => {
@@ -1083,6 +1134,11 @@ function App() {
     () => buildItinerary(planner.selectedPlaces, planner),
     [planner],
   );
+  const travelTipDestination = planner.destination.trim();
+  const currentTravelTip = travelTips[travelTipIndex];
+  const travelTipText = travelTipDestination
+    ? currentTravelTip.forDestination(travelTipDestination)
+    : currentTravelTip.general;
   const budgetSummary = useMemo(() => calculateBudget(planner), [planner]);
   const tripEvents = useMemo(
     () =>
@@ -1891,6 +1947,31 @@ function App() {
                 </button>
               </div>
             )}
+            <aside className="travel-tip-card" aria-label="A Little Travel Tip">
+              <span className="travel-tip-icon" aria-hidden="true">
+                {currentTravelTip.icon}
+              </span>
+              <div className="travel-tip-content">
+                <span className="eyebrow">
+                  A LITTLE TRAVEL TIP · {currentTravelTip.category}
+                  {travelTipDestination ? '' : ' · GENERAL'}
+                </span>
+                <p
+                  key={`${travelTipDestination || 'general'}-${travelTipIndex}`}
+                  className="travel-tip-copy"
+                  aria-live="polite"
+                >
+                  {travelTipText}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button white small travel-tip-button"
+                onClick={() => setTravelTipIndex((index) => (index + 1) % travelTips.length)}
+              >
+                Show another tip <span aria-hidden="true">↻</span>
+              </button>
+            </aside>
             <section className="destination-discovery" aria-labelledby="discovery-title">
               <div className="section-heading">
                 <div>
