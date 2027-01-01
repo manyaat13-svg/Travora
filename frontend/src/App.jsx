@@ -7,7 +7,10 @@ import {
   validMapLocation,
 } from './OpenMapServices.js';
 import { buildItinerary, calculateBudget } from './tripPlanning.js';
+import TripCountdown from './TripCountdown.jsx';
 import TripCompanion from './TripCompanion.jsx';
+import TripJournal from './TripJournal.jsx';
+import { createTripId, readTripSnapshots, saveTripSnapshot } from './tripStorage.js';
 import './App.css';
 
 const TravelBrochure = lazy(() => import('./Brochure.jsx'));
@@ -587,6 +590,7 @@ const travelTips = [
   },
 ];
 const getDefaultPlanner = () => ({
+  tripId: createTripId(),
   start: localStorage.getItem('travora-region') === 'india' ? 'Delhi' : 'Athens',
   destination: localStorage.getItem('travora-region') === 'india' ? 'Jaipur' : 'Paros',
   date: '',
@@ -608,9 +612,11 @@ const getStoredPlanner = () => {
     const saved = localStorage.getItem('travora-trip-details');
     if (!saved) return getDefaultPlanner();
     const stored = JSON.parse(saved);
+    const defaults = getDefaultPlanner();
     return {
-      ...getDefaultPlanner(),
+      ...defaults,
       ...stored,
+      tripId: typeof stored.tripId === 'string' && stored.tripId ? stored.tripId : defaults.tripId,
       selectedPlaces: Array.isArray(stored.selectedPlaces) ? stored.selectedPlaces : [],
       interests: Array.isArray(stored.interests) ? stored.interests : [],
       expenses: stored.expenses && typeof stored.expenses === 'object' ? stored.expenses : {},
@@ -651,11 +657,11 @@ function Photo({ name, alt, className = '', ...props }) {
 function App() {
   const [region, setRegion] = useState(() => localStorage.getItem('travora-region') || '');
   const isIndia = region === 'india';
-  const money = (amount) =>
+  const money = (amount, maximumFractionDigits = 0) =>
     new Intl.NumberFormat(isIndia ? 'en-IN' : 'en-US', {
       style: 'currency',
       currency: isIndia ? 'INR' : 'USD',
-      maximumFractionDigits: 0,
+      maximumFractionDigits,
     }).format(amount);
   const activeTours = isIndia ? indiaTours : tours;
   const tripSlides = isIndia
@@ -836,7 +842,8 @@ function App() {
     }),
     [eventError, setEventError] = useState(''),
     [tripSaved, setTripSaved] = useState(false),
-    [tripError, setTripError] = useState('');
+    [tripError, setTripError] = useState(''),
+    [tripSnapshotError, setTripSnapshotError] = useState('');
   const [stayDates, setStayDates] = useState({ checkIn: '', checkOut: '' }),
     [stayRating, setStayRating] = useState(0),
     [stayAmenities, setStayAmenities] = useState([]),
@@ -844,6 +851,13 @@ function App() {
   const budgetOptions = isIndia ? [12000, 25000, 40000] : [1200, 1600, 2000];
   const budgetIsPreset = [isIndia ? 50000 : 2500, ...budgetOptions].includes(budget);
   const [planner, setPlanner] = useState(getStoredPlanner);
+  const savedTripRead = readTripSnapshots();
+  const tripSnapshots = [
+    { tripId: planner.tripId, planner, current: true },
+    ...savedTripRead.snapshots
+      .filter((snapshot) => snapshot.tripId !== planner.tripId)
+      .map((snapshot) => ({ ...snapshot, current: false })),
+  ];
   const [travelTipIndex, setTravelTipIndex] = useState(0);
   const searchSequenceRef = useRef(0);
   const [placeLocations, setPlaceLocations] = useState({});
@@ -877,6 +891,33 @@ function App() {
     setPlanner((current) => ({ ...current, ...changes }));
     setTripSaved(false);
     setTripError('');
+  };
+  const startNewTrip = () => {
+    const result = saveTripSnapshot(planner);
+    if (!result.ok) {
+      setTripSnapshotError(result.error);
+      return;
+    }
+    setTripSnapshotError('');
+    setTripSaved(false);
+    setTripError('');
+    setWhatIfPreview(null);
+    setPlanner(getDefaultPlanner());
+    route('planner');
+  };
+  const switchTrip = (snapshot) => {
+    if (snapshot.tripId === planner.tripId) return;
+    const result = saveTripSnapshot(planner);
+    if (!result.ok) {
+      setTripSnapshotError(result.error);
+      return;
+    }
+    setTripSnapshotError('');
+    setTripSaved(false);
+    setTripError('');
+    setWhatIfPreview(null);
+    setPlanner(snapshot.planner);
+    route('trips');
   };
 
   useEffect(() => {
@@ -3058,10 +3099,45 @@ function App() {
                   The good stuff is <i>getting real.</i>
                 </h1>
               </div>
-              <button className="button blue" onClick={() => route('planner')}>
+              <button className="button blue" onClick={startNewTrip}>
                 ＋ New trip
               </button>
             </div>
+            <section className="trip-switcher" aria-labelledby="trip-switcher-title">
+              <div className="trip-switcher-heading">
+                <div>
+                  <span className="eyebrow">SAVED ON THIS DEVICE</span>
+                  <h2 id="trip-switcher-title">Your trips</h2>
+                </div>
+              </div>
+              {(tripSnapshotError || savedTripRead.error) && (
+                <p className="planner-error" role="alert">{tripSnapshotError || savedTripRead.error}</p>
+              )}
+              <div className="trip-switcher-list">
+                {tripSnapshots.map((snapshot) => (
+                  <button
+                    type="button"
+                    key={snapshot.tripId}
+                    className={`trip-switch-card${snapshot.current ? ' is-current' : ''}`}
+                    aria-current={snapshot.current ? 'true' : undefined}
+                    disabled={snapshot.current}
+                    onClick={() => switchTrip(snapshot)}
+                  >
+                    <span className="eyebrow">{snapshot.current ? 'CURRENT TRIP' : 'SAVED TRIP'}</span>
+                    <b>{snapshot.planner.destination || 'Destination not set'}</b>
+                    <small>
+                      {snapshot.planner.date || 'Dates not set'}
+                      {snapshot.planner.returnDate ? ` – ${snapshot.planner.returnDate}` : ''}
+                    </small>
+                    {!snapshot.current && <span className="trip-switch-action">Open this trip ↗</span>}
+                  </button>
+                ))}
+              </div>
+              {tripSnapshots.length === 1 && (
+                <p className="trip-journal-note">Create another trip to keep this one separately saved on this device.</p>
+              )}
+            </section>
+            <TripCountdown trip={planner} />
             <div className="trip-hero">
               {previousTripSlide !== null && (
                 <Photo
@@ -3179,6 +3255,12 @@ function App() {
                 <a className="button blue" href="#brochure">Open your travel brochure ↗</a>
               </section>
             </div>
+            <TripJournal
+              key={planner.tripId}
+              tripId={planner.tripId}
+              plannedBudget={budgetSummary.budget}
+              money={money}
+            />
             <TripCompanion
               planner={planner}
               itinerary={itinerary}

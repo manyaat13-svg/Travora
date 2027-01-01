@@ -121,6 +121,52 @@ export function getTripDayCount(trip) {
   return Math.floor((end - start) / 86400000) + 1;
 }
 
+function dateDayNumber(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+  const timestamp = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value
+    ? timestamp / 86400000
+    : null;
+}
+
+export function getTripCountdown(trip, now = new Date()) {
+  if (!trip?.date) return { status: 'empty' };
+  const departureDay = dateDayNumber(trip.date);
+  const returnDay = trip.returnDate ? dateDayNumber(trip.returnDate) : null;
+  if (
+    departureDay === null ||
+    (trip.returnDate && returnDay === null) ||
+    (returnDay !== null && returnDay < departureDay)
+  ) {
+    return { status: 'invalid' };
+  }
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000;
+  if (today < departureDay) {
+    return { status: 'upcoming', daysRemaining: departureDay - today };
+  }
+  if (returnDay !== null && today > returnDay) return { status: 'ended' };
+  return {
+    status: 'in-progress',
+    currentDay: today - departureDay + 1,
+    totalDays: returnDay === null ? null : returnDay - departureDay + 1,
+  };
+}
+
+export function calculateActualExpenseSummary(expenses, plannedBudget) {
+  const entries = Array.isArray(expenses) ? expenses : [];
+  const categories = expenseCategories.map((category) => ({
+    category,
+    amount: entries.reduce((sum, expense) => {
+      if (expense?.category !== category) return sum;
+      const amount = Number(expense.amount);
+      return Number.isFinite(amount) && amount > 0 ? sum + amount : sum;
+    }, 0),
+  }));
+  const totalSpent = categories.reduce((sum, item) => sum + item.amount, 0);
+  const budget = Math.max(0, Number(plannedBudget) || 0);
+  return { categories, totalSpent, plannedBudget: budget, remaining: budget - totalSpent };
+}
+
 export function buildItinerary(places, trip) {
   const count = getTripDayCount(trip);
   const dates = Array.from({ length: count }, (_, index) => {
